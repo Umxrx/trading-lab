@@ -1,0 +1,29 @@
+# Virtual environments & Python caches
+.venv/
+venv/
+env/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets (keep .env.example visible for context)
+.env
+.env.*
+!.env.example
+
+# Repomix own outputs (prevents recursive self-packing)
+repomix-output.*
+*.repomix.*
+
+# Editor, OS & temporary files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.bak

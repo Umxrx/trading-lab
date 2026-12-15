@@ -2,5 +2,7 @@
 __pycache__/
 *.pyc
 .env
-data/raw/
+data/raw/*
+!data/raw/.gitkeep
 results/run_*.csv
+repomix-output.*
