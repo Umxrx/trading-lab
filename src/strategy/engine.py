@@ -2,20 +2,24 @@ from dataclasses import dataclass
 
 try:
     from src.strategy.indicators import (
-        align_leader_gate,
+        align_latest_funding,
+        align_leader_regime,
         align_macro_context,
         compute_atr,
         compute_donchian_high,
+        compute_donchian_low,
         compute_rolling_vwap,
         compute_volume_ma,
         compute_volume_profile,
     )
 except ImportError:
     from strategy.indicators import (
-        align_leader_gate,
+        align_latest_funding,
+        align_leader_regime,
         align_macro_context,
         compute_atr,
         compute_donchian_high,
+        compute_donchian_low,
         compute_rolling_vwap,
         compute_volume_ma,
         compute_volume_profile,
@@ -24,6 +28,7 @@ except ImportError:
 
 @dataclass
 class TradeSignal:
+    side: str
     symbol: str
     bar_index: int
     close_time: int
@@ -57,9 +62,14 @@ def generate_signals(
     bars_macro: list[dict],
     cfg: dict,
     eval_start_ms: int,
-    leader_series: list[tuple[int, bool]] | None = None,
+    leader_regime_series: list[tuple[int, str]] | None = None,
+    funding_rows: list[dict] | None = None,
 ) -> list[TradeSignal]:
+    exec_cfg = cfg["execution_sim"]
     strat = cfg["strategy"]
+
+    enable_longs = bool(exec_cfg.get("enable_longs", True))
+    enable_shorts = bool(exec_cfg.get("enable_shorts", True))
 
     use_btc_leader = bool(strat.get("btc_leader_filter", True))
     macro_ema_period = int(strat["macro_ema_period"])
@@ -71,14 +81,29 @@ def generate_signals(
     vol_ma_period = int(strat["vol_ma_period"])
     min_vol_mult = float(strat.get("breakout_vol_multiplier", 1.2))
     max_ext_pct = float(strat.get("max_breakout_extension_pct", 0.04))
+    min_close_pos = float(strat.get("min_breakout_close_pos", 0.60))
     min_score = int(strat["min_confluence_score"])
-    atr_mult = float(strat.get("atr_stop_multiplier", 2.5))
-    min_stop_dist = float(strat["min_stop_dist_pct"])
-    max_stop_dist = float(strat["max_stop_dist_pct"])
+
+    long_atr_mult = float(strat.get("long_atr_stop_multiplier", 2.5))
+    long_min_stop = float(strat.get("long_min_stop_dist_pct", 0.025))
+    long_max_stop = float(strat.get("long_max_stop_dist_pct", 0.10))
+
+    short_atr_mult = float(strat.get("short_atr_stop_multiplier", 2.0))
+    short_min_stop = float(strat.get("short_min_stop_dist_pct", 0.025))
+    short_max_stop = float(strat.get("short_max_stop_dist_pct", 0.09))
+
+    max_long_fund = float(strat.get("max_long_funding_8h", 0.0008))
+    min_short_fund = float(strat.get("min_short_funding_8h", -0.0005))
 
     macro_ctx = align_macro_context(bars_exec, bars_macro, macro_ema_period, macro_fast_ema_period)
-    leader_ok = align_leader_gate(bars_exec, leader_series if use_btc_leader else None)
+    leader_regimes = (
+        align_leader_regime(bars_exec, leader_regime_series)
+        if use_btc_leader
+        else ["ANY"] * len(bars_exec)
+    )
+    latest_funding = align_latest_funding(bars_exec, funding_rows or [])
     dc_highs = compute_donchian_high(bars_exec, entry_dc_bars)
+    dc_lows = compute_donchian_low(bars_exec, entry_dc_bars)
     atrs = compute_atr(bars_exec, 14)
     vol_mas = compute_volume_ma(bars_exec, vol_ma_period)
     rvwaps = compute_rolling_vwap(bars_exec, rvwap_bars)
@@ -88,11 +113,14 @@ def generate_signals(
 
     for i in range(start_idx, len(bars_exec)):
         bar = bars_exec[i]
-        if bar["close_time"] < eval_start_ms or not leader_ok[i]:
+        if bar["close_time"] < eval_start_ms:
+            continue
+
+        btc_reg = leader_regimes[i]
+        if btc_reg == "NEUTRAL":
             continue
 
         m = macro_ctx[i]
-        dc_high = dc_highs[i]
         atr = atrs[i]
         vol_ma = vol_mas[i]
         rv = rvwaps[i]
@@ -100,7 +128,6 @@ def generate_signals(
 
         if (
             m is None
-            or dc_high is None
             or atr is None
             or vol_ma is None
             or vol_ma <= 0
@@ -110,19 +137,7 @@ def generate_signals(
             continue
 
         entry_ref = bar["close"]
-
-        if m["regime"] != "BULLISH":
-            continue
-        if entry_ref <= dc_high:
-            continue
-
-        # Fresh breakout only: previous bar must not have already closed above its own 20D high
-        prev_dc = dc_highs[i - 1]
-        if prev_dc is not None and bars_exec[i - 1]["close"] > prev_dc:
-            continue
-
-        ext_pct = (entry_ref - dc_high) / dc_high
-        if ext_pct > max_ext_pct:
+        if entry_ref <= 0:
             continue
 
         vol_ratio = bar["volume"] / vol_ma
@@ -130,69 +145,143 @@ def generate_signals(
             continue
 
         r_vwap = rv["rolling_vwap"]
-        r_vwap_rising = r_vwap > rv_prev["rolling_vwap"]
-        if entry_ref <= r_vwap or not r_vwap_rising:
-            continue
+        r_vwap_prev = rv_prev["rolling_vwap"]
+        fund_rate = latest_funding[i]
 
-        # Exact 30-day Volume Profile on strictly prior closed bars [i - vp_lookback : i]
-        vp = compute_volume_profile(bars_exec[i - vp_lookback : i], vp_bins)
-        if vp is None:
-            continue
+        # ---------- LONG BREAKOUT BRANCH ----------
+        if enable_longs and btc_reg in ("BULL", "ANY") and m["regime"] == "BULLISH":
+            dc_high = dc_highs[i]
+            prev_dc = dc_highs[i - 1]
+            if dc_high is None or dc_high <= 0 or entry_ref <= dc_high:
+                continue
+            if prev_dc is not None and bars_exec[i - 1]["close"] > prev_dc:
+                continue
+            if (entry_ref - dc_high) / dc_high > max_ext_pct:
+                continue
+            if entry_ref <= r_vwap or r_vwap <= r_vwap_prev:
+                continue
+            if fund_rate is not None and fund_rate > max_long_fund:
+                continue
 
-        val = vp["val"]
-        poc = vp["poc"]
-        vah = vp["vah"]
+            vp = compute_volume_profile(bars_exec[i - vp_lookback : i], vp_bins)
+            if vp is None or entry_ref <= vp["vah"]:
+                continue
 
-        # Price discovery check: breakout must clear 30-day Value Area High
-        if entry_ref <= vah:
-            continue
+            stop_loss = entry_ref - long_atr_mult * atr
+            stop_dist = (entry_ref - stop_loss) / entry_ref
+            if not (long_min_stop <= stop_dist <= long_max_stop):
+                continue
 
-        close_pos = _close_position(bar)
-        atr_pct = atr / entry_ref if entry_ref > 0 else 0.0
+            close_pos = _close_position(bar)
+            if close_pos < min_close_pos:
+                continue
+            atr_pct = atr / entry_ref
 
-        # Volatility-scaled initial hard stop (2.5 x 4H ATR)
-        stop_loss = entry_ref - atr_mult * atr
-        stop_dist = (entry_ref - stop_loss) / entry_ref
-        if not (min_stop_dist <= stop_dist <= max_stop_dist):
-            continue
+            score = 65
+            if vol_ratio >= 1.8:
+                score += 15
+            elif vol_ratio >= 1.4:
+                score += 10
+            if close_pos >= 0.70:
+                score += 10
+            if m["ema_slope_up"]:
+                score += 5
+            if m["ema50_slope_up"]:
+                score += 5
 
-        # Transparent confluence score (ranks simultaneous breakouts cleanly)
-        score = 65
-        if vol_ratio >= 1.8:
-            score += 15
-        elif vol_ratio >= 1.4:
-            score += 10
-        if close_pos >= 0.70:
-            score += 10
-        if m["ema_slope_up"]:
-            score += 5
-        if m["ema50_slope_up"]:
-            score += 5
+            if score < min_score:
+                continue
 
-        if score < min_score:
-            continue
-
-        signals.append(
-            TradeSignal(
-                symbol=symbol,
-                bar_index=i,
-                close_time=bar["close_time"],
-                playbook="V3_DONCHIAN_VP_BREAKOUT",
-                entry_ref=entry_ref,
-                stop_loss=stop_loss,
-                breakout_level=dc_high,
-                confluence_score=score,
-                macro_regime=m["regime"],
-                level_name="20D_HIGH_AND_30D_VAH",
-                level_price=dc_high,
-                close_pos=close_pos,
-                vol_ratio=vol_ratio,
-                atr_pct=atr_pct,
-                vp_val=val,
-                vp_poc=poc,
-                vp_vah=vah,
-                rolling_vwap=r_vwap,
+            signals.append(
+                TradeSignal(
+                    side="LONG",
+                    symbol=symbol,
+                    bar_index=i,
+                    close_time=bar["close_time"],
+                    playbook="V4_LONG_BREAKOUT",
+                    entry_ref=entry_ref,
+                    stop_loss=stop_loss,
+                    breakout_level=dc_high,
+                    confluence_score=score,
+                    macro_regime=m["regime"],
+                    level_name="20D_HIGH_AND_30D_VAH",
+                    level_price=dc_high,
+                    close_pos=close_pos,
+                    vol_ratio=vol_ratio,
+                    atr_pct=atr_pct,
+                    vp_val=vp["val"],
+                    vp_poc=vp["poc"],
+                    vp_vah=vp["vah"],
+                    rolling_vwap=r_vwap,
+                )
             )
-        )
+
+        # ---------- SHORT BREAKDOWN BRANCH ----------
+        elif enable_shorts and btc_reg in ("BEAR", "ANY") and m["regime"] == "BEARISH":
+            dc_low = dc_lows[i]
+            prev_dc = dc_lows[i - 1]
+            if dc_low is None or dc_low <= 0 or entry_ref >= dc_low:
+                continue
+            if prev_dc is not None and bars_exec[i - 1]["close"] < prev_dc:
+                continue
+            if (dc_low - entry_ref) / dc_low > max_ext_pct:
+                continue
+            if entry_ref >= r_vwap or r_vwap >= r_vwap_prev:
+                continue
+            if fund_rate is not None and fund_rate < min_short_fund:
+                continue
+
+            vp = compute_volume_profile(bars_exec[i - vp_lookback : i], vp_bins)
+            if vp is None or entry_ref >= vp["val"]:
+                continue
+
+            stop_loss = entry_ref + short_atr_mult * atr
+            stop_dist = (stop_loss - entry_ref) / entry_ref
+            if not (short_min_stop <= stop_dist <= short_max_stop):
+                continue
+
+            close_pos = _close_position(bar)
+            if close_pos > (1.0 - min_close_pos):
+                continue
+            atr_pct = atr / entry_ref
+
+            score = 65
+            if vol_ratio >= 1.8:
+                score += 15
+            elif vol_ratio >= 1.4:
+                score += 10
+            if close_pos <= 0.30:
+                score += 10
+            if not m["ema_slope_up"]:
+                score += 5
+            if not m["ema50_slope_up"]:
+                score += 5
+
+            if score < min_score:
+                continue
+
+            signals.append(
+                TradeSignal(
+                    side="SHORT",
+                    symbol=symbol,
+                    bar_index=i,
+                    close_time=bar["close_time"],
+                    playbook="V4_SHORT_BREAKDOWN",
+                    entry_ref=entry_ref,
+                    stop_loss=stop_loss,
+                    breakout_level=dc_low,
+                    confluence_score=score,
+                    macro_regime=m["regime"],
+                    level_name="20D_LOW_AND_30D_VAL",
+                    level_price=dc_low,
+                    close_pos=close_pos,
+                    vol_ratio=vol_ratio,
+                    atr_pct=atr_pct,
+                    vp_val=vp["val"],
+                    vp_poc=vp["poc"],
+                    vp_vah=vp["vah"],
+                    rolling_vwap=r_vwap,
+                )
+            )
 
     return signals

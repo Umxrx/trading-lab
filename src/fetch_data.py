@@ -22,6 +22,56 @@ CSV_HEADERS = [
     "trades",
 ]
 
+FUNDING_HEADERS = ["funding_time", "funding_rate"]
+
+def fetch_funding_rates(
+    futures_base_url: str,
+    symbol: str,
+    start_ms: int,
+    end_ms: int,
+) -> list[list]:
+    endpoint = f"{futures_base_url.rstrip('/')}/fapi/v1/fundingRate"
+    all_rows: list[list] = []
+    cursor = start_ms
+
+    while cursor < end_ms:
+        params = {
+            "symbol": symbol,
+            "startTime": cursor,
+            "endTime": end_ms,
+            "limit": 1000,
+        }
+        resp = None
+        for attempt in range(4):
+            try:
+                resp = requests.get(endpoint, params=params, timeout=20)
+                if resp.status_code in (429, 418):
+                    time.sleep(2.0 * (attempt + 1))
+                    continue
+                resp.raise_for_status()
+                break
+            except requests.RequestException:
+                if attempt == 3:
+                    raise
+                time.sleep(1.5 * (attempt + 1))
+
+        batch = resp.json() if resp is not None else []
+        if not batch:
+            break
+
+        for row in batch:
+            ft = int(row["fundingTime"])
+            if ft <= end_ms:
+                all_rows.append([ft, float(row["fundingRate"])])
+
+        last_ft = int(batch[-1]["fundingTime"])
+        if len(batch) < 1000 or last_ft >= end_ms:
+            break
+        cursor = last_ft + 1
+        time.sleep(0.15)
+
+    deduped = {r[0]: r for r in all_rows}
+    return [deduped[k] for k in sorted(deduped.keys())]
 
 def fetch_klines(
     base_url: str,
@@ -88,11 +138,11 @@ def fetch_klines(
     return [deduped[k] for k in sorted(deduped.keys())]
 
 
-def save_csv(path: Path, rows: list[list]) -> None:
+def save_csv(path: Path, rows: list[list], headers: list[str] = CSV_HEADERS) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(CSV_HEADERS)
+        writer.writerow(headers)
         writer.writerows(rows)
 
 
@@ -102,6 +152,7 @@ def main() -> None:
 
     data_cfg = cfg["data"]
     base_url = data_cfg["base_url"]
+    futures_base_url = data_cfg.get("futures_base_url", "https://fapi.binance.com")
     symbols = data_cfg["symbols"]
     exec_interval = data_cfg["exec_interval"]
     macro_interval = data_cfg["macro_interval"]
@@ -118,7 +169,7 @@ def main() -> None:
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     print(
         f"Fetching {lookback_days}-day dataset (+ {exec_warmup_days}d {exec_interval} / "
-        f"{macro_warmup_days}d {macro_interval} warmup) from {base_url} ..."
+        f"{macro_warmup_days}d {macro_interval} warmup + funding rates) ..."
     )
 
     for symbol in symbols:
@@ -128,8 +179,13 @@ def main() -> None:
         ):
             rows = fetch_klines(base_url, symbol, interval, start_ms, now_ms)
             out_file = RAW_DIR / f"{symbol}_{interval}.csv"
-            save_csv(out_file, rows)
+            save_csv(out_file, rows, headers=CSV_HEADERS)
             print(f"  [OK] {symbol} ({interval}): {len(rows)} closed candles -> {out_file.name}")
+
+        funding_rows = fetch_funding_rates(futures_base_url, symbol, exec_start_ms, now_ms)
+        funding_file = RAW_DIR / f"{symbol}_funding.csv"
+        save_csv(funding_file, funding_rows, headers=FUNDING_HEADERS)
+        print(f"  [OK] {symbol} (funding): {len(funding_rows)} settlements -> {funding_file.name}")
 
     print("Data download complete.")
 

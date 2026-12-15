@@ -27,3 +27,12 @@ Whenever the user provides real backtest results (`results/latest_summary.json`,
 2. **Diagnose Real Failure Modes:** Inspect the actual losing trades in `results/latest_trades.csv` to identify *why* they lost (e.g., stopped out by wick noise before bouncing, swept during macro downtrend, TP1 killed by fees, Playbook A vs. Playbook B divergence).
 3. **Propose Controlled Refinements:** Suggest 1-2 targeted hypotheses with clear rationale and expected trade-offs (e.g., "widening stop buffer by 0.25x ATR may cut premature stop-outs but reduce R:R"). Ask before making sweeping multi-variable rewrites unless requested.
 4. **Log Every Cycle:** After code/config updates and a new run, record the before-vs-after metrics in `notes/RESEARCH_LOG.md` so we never repeat failed ideas.
+
+## Code Delivery Protocol
+- **Small Edits (1 to ~20 lines):** State exact relative path, `Replace this exact block:` (verbatim original), and `With this block:`.
+- **Large Edits (> ~20 lines):** State exact relative path, `Replace from exact start line:` and `through exact end line:`, followed by `With this block:`.
+- **Nested Code Fences:** When outputting or editing Markdown files (including `AGENTS.md`) that contain triple-backtick code blocks, always wrap the outer code block in four backticks or four tildes so inner fences never close the block prematurely.
+- **No Line Numbers:** Never cite line numbers in edit instructions (they drift).
+- **Full Files:** Output complete files only for brand-new files or > ~60% rewrites. Never use `# ... rest of code ...` truncation comments.
+- **Paced Multi-File Delivery:** Split large multi-file overhauls into clean phases so no file is truncated or rushed.
+- **Terminal Commands:** Batch PowerShell-safe commands (`python`, `git`) into one copyable block. Never fabricate test results, expose secrets, or run destructive git commands without intent.

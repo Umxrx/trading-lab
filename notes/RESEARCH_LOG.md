@@ -125,3 +125,32 @@ Track every backtest iteration here. Never change more than 1-2 variables per ru
 - **Results (Hata MY Market):** 75 trades | WR 44.0% | Net +$18.15 (PF 1.22, MaxDD 14.32%).
 - **Results (Binance VIP 0 Maker / Luno MY Maker):** +$29.99 (PF 1.43, DD 15.49%) / +$14.21 (PF 1.18, DD 18.36%).
 - **Decision:** FREEZE V3-A. Stop historical parameter tuning to prevent overfitting. Deploy live $0 free-tier GitHub Actions + Telegram Breakout Scanner & Paper-Trader using Run 010 Maker exit rules (25% partial @ +2.0R + 75% 10D Donchian Low trail).
+
+## Run 011 — V4 Asymmetric Long/Short Perp Baseline (1.0x Isolated + Real 8H Funding) — CONDITIONAL NO-GO
+- **Date:** 2026-12-15
+- **Config Diff:** Added 3-state BTC gate (`BULL`/`NEUTRAL`/`BEAR`), short branch (20D Low + 30D VAL + falling 7D VWAP, 2.0x ATR SL, 50% TP1 @ +1.5R, 7D High trail, 1.0% risk), real 8H Binance funding rates + crowding filters, Hyperliquid & Binance USD-M perp fee profiles.
+- **Results (Hyperliquid Maker — Combined L/S):** 125 trades (3.42/mo) | WR 45.6% | Gross +$60.08 | Fees $2.35 | Funding -$6.19 | Net +$51.55 (PF 1.48, Avg R +0.404, MaxDD 17.11%, 0 liquidations) | IS +$38.46 (PF 1.58) / OOS +$13.09 (PF 1.32) | Orig5 +$35.02 (PF 1.50) / Unseen4 +$16.52 (PF 1.46). Profitable all 4 years (2023–2026).
+- **Results (Standalone Attribution):** `LONG_ONLY` +$30.69 (73 trd, PF 1.45, Fund -$6.41) | `SHORT_ONLY` +$15.96 (52 trd, PF 1.53, Fund +$0.03, IS -$3.33, OOS +$19.30, Orig5 +$18.27, Unseen4 -$2.30).
+- **Failure Modes Observed:**
+  1. `BEAR` gate lacked a Daily Death Cross (`50 EMA < 200 EMA`), firing 14 shorts during 2024 & early-2025 bull pullbacks (28.6% WR, PF 0.28, -$9.03; caused both IS and Unseen 4 short failures). In the true Nov 2025+ bear cycle, shorts hit 38 trades, 47.4% WR, PF 2.09, +$30.99 (Unseen 4 +$1.44).
+  2. Taking 50% partial profit at +1.5R capped BE exits at +0.74R (<1R loss) and cut short trend runners to +2.85R avg (vs. +4.72R on Longs' 25% @ +2.0R).
+- **Next Action:** Run 012 — Require Daily Death Cross (`50 EMA < 200 EMA`) for `BEAR`/`BEARISH` regimes + align short partial profit to `25% @ +2.0R` while keeping the faster `7D` short Donchian High trail.
+
+## Run 012 — V4 Death Cross Gate + 25% @ +2.0R Short Partial (NO-GO)
+- **Date:** 2026-12-15
+- **Config Diff:** Added `50 EMA < 200 EMA` requirement to `BEAR`/`BEARISH` regimes; changed short partial profit from `50% @ +1.5R` to `25% @ +2.0R`.
+- **Results (Hyperliquid Maker — Combined L/S):** 112 trades (3.07/mo) | WR 43.75% | Gross +$43.14 | Fees $2.30 | Funding -$6.67 | Net +$34.17 (PF 1.32, Avg R +0.337, MaxDD 17.72%) | IS +$40.27 / OOS -$6.10 | Orig5 +$14.60 / Unseen4 +$19.57.
+- **Results (Standalone Attribution):** `LONG_ONLY` +$30.69 (73 trd, PF 1.45) | `SHORT_ONLY` +$2.67 (39 trd, PF 1.10, IS -$2.07, OOS +$4.74, Orig5 +$2.95, Unseen4 -$0.28).
+- **Diagnostics:**
+  1. `25% @ +2.0R` partial TP succeeded: boosted the exact same 6 closed 2026 bear runners from +3.24R (+$24.31) to +4.24R (+$32.81).
+  2. Daily Death Cross (`50 < 200 EMA`) lagged crash starts by 2–3 weeks, missing both Nov 4–16, 2025 (+$7.09 -> -$1.46) and Nov 6–9, 2026 (+$23.56 -> -$0.51 with 3 same-bar squeeze stop-outs).
+  3. Symmetric candle-conviction audit: candles closing with >40% rejection wicks bled heavily on both sides (Long `close_pos < 0.60`: 5 trd, -$7.23; Short `close_pos > 0.40`: 7 trd, -$4.35 in Run 012 and 5 major Unseen-4 stop-outs in Run 011).
+- **Next Action:** Run 013 — Revert lagging Death Cross (`50 < 200 EMA`), keep `25% @ +2.0R` short partial, and add symmetric `min_breakout_close_pos = 0.60` (Longs close in top 40%, Shorts close in bottom 40%).
+
+## Run 013 — V4 Candle-Conviction Filter + 25% @ +2.0R Symmetric Partial — PRODUCTION FREEZE
+- **Date:** 2026-12-15
+- **Config Diff:** Reverted lagging Daily Death Cross (`50 < 200 EMA`); kept `25% @ +2.0R` short partial TP (7D High trail); added symmetric `min_breakout_close_pos = 0.60` (Long close in top 40%, Short close in bottom 40%).
+- **Results (Hyperliquid Maker — Combined L/S, Selected Freeze):** 114 trades (3.12/mo) | WR 44.74% | Gross +$78.67 | Fees $2.25 | Funding -$6.17 | Net +$70.25 (PF 1.70, Avg R +0.562, MaxDD 14.84%, Ret/DD 4.73x, 0 liquidations) | IS 730d: +$35.24 (PF 1.54) / OOS 365d: +$35.01 (PF 1.99) | Orig5 +$42.24 (PF 1.57) / Unseen4 +$28.01 (PF 2.07, DD 5.17%). 8/9 symbols positive; remains +$35.40 ex-EOD open trades and +$22.18 ex-top-3 winners.
+- **Results (Standalone Attribution):** `LONG_ONLY` +$31.60 (71 trd, PF 1.47, DD 11.55%, Fund -$6.49) | `SHORT_ONLY` +$29.37 (43 trd, PF 2.17, DD 11.07%, Fund +$0.10, Orig5 +$24.33 PF 2.41, Unseen4 +$5.04 PF 1.63; 40 closed-only shorts +$5.54 PF 1.16).
+- **Results (Cross-Venue Check):** Hyperliquid Market +$58.63 (PF 1.55) | Binance USD-M Maker +$69.82 (PF 1.69) | Binance USD-M Market +$58.22 (PF 1.54).
+- **Decision:** FREEZE V4 (Run 013). Stop historical parameter tuning to prevent overfitting. Promote to Phase 3: upgrade live Telegram paper-trader to V4 Asymmetric Long/Short with real 8H funding tracking.

@@ -1,16 +1,10 @@
 {
   "data": {
     "base_url": "https://data-api.binance.vision",
+    "futures_base_url": "https://fapi.binance.com",
     "symbols": [
-      "BTCUSDT",
-      "ETHUSDT",
-      "SOLUSDT",
-      "XRPUSDT",
-      "LINKUSDT",
-      "BNBUSDT",
-      "ADAUSDT",
-      "AVAXUSDT",
-      "LTCUSDT"
+      "BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "LINKUSDT",
+      "BNBUSDT", "ADAUSDT", "AVAXUSDT", "LTCUSDT"
     ],
     "original_basket": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "LINKUSDT"],
     "unseen_basket": ["BNBUSDT", "ADAUSDT", "AVAXUSDT", "LTCUSDT"],
@@ -23,34 +17,36 @@
   },
   "execution_sim": {
     "initial_capital_usd": 100.0,
-    "risk_per_trade_pct": 0.015,
+    "enable_longs": true,
+    "enable_shorts": true,
+    "max_leverage": 1.0,
+    "maintenance_margin_pct": 0.005,
+    "long_risk_per_trade_pct": 0.015,
+    "short_risk_per_trade_pct": 0.010,
     "max_open_positions": 3,
     "max_position_equity_pct": 0.33,
-    "primary_fee_profile": "hata_my_tier1",
+    "primary_fee_profile": "hyperliquid_tier0_perp",
     "primary_entry_mode": "maker_limit",
     "maker_limit_discount_pct": 0.0025,
     "maker_limit_expiry_bars": 2,
     "post_sl_cooldown_hours": 24,
-    "breakeven_trigger_r": 2.0,
-    "partial_tp_pct": 0.25,
-    "exit_donchian_bars": 60,
+    "long_breakeven_trigger_r": 2.0,
+    "long_partial_tp_pct": 0.25,
+    "long_exit_donchian_bars": 60,
+    "short_breakeven_trigger_r": 2.0,
+    "short_partial_tp_pct": 0.25,
+    "short_exit_donchian_bars": 42,
     "exchange_fee_profiles": {
-      "luno_my_tier1": {
-        "label": "Luno Malaysia (Tier 1: 0.35% / 0.60%)",
-        "maker_fee_pct": 0.0035,
-        "taker_fee_pct": 0.0060,
+      "hyperliquid_tier0_perp": {
+        "label": "Hyperliquid Perp (Tier 0: 0.015% / 0.045%)",
+        "maker_fee_pct": 0.00015,
+        "taker_fee_pct": 0.00045,
         "slippage_pct": 0.0010
       },
-      "hata_my_tier1": {
-        "label": "Hata Malaysia (Tier 1: 0.00% / 0.40%)",
-        "maker_fee_pct": 0.0000,
-        "taker_fee_pct": 0.0040,
-        "slippage_pct": 0.0010
-      },
-      "binance_spot_vip0": {
-        "label": "Binance Spot (VIP 0: 0.10% / 0.10%)",
-        "maker_fee_pct": 0.0010,
-        "taker_fee_pct": 0.0010,
+      "binance_usdm_vip0_perp": {
+        "label": "Binance USD-M Perp (VIP 0: 0.02% / 0.05%)",
+        "maker_fee_pct": 0.00020,
+        "taker_fee_pct": 0.00050,
         "slippage_pct": 0.0010
       }
     }
@@ -67,17 +63,15 @@
     "vol_ma_period": 20,
     "breakout_vol_multiplier": 1.2,
     "max_breakout_extension_pct": 0.04,
+    "min_breakout_close_pos": 0.60,
     "min_confluence_score": 70,
-    "atr_stop_multiplier": 2.5,
-    "min_stop_dist_pct": 0.025,
-    "max_stop_dist_pct": 0.10
-  },
-  "live_scanner": {
-    "strategy_tag": "V3A_RUN010_MAKER_FROZEN",
-    "state_file": "state/paper_state.json",
-    "trade_log_file": "state/paper_trades.csv",
-    "fetch_4h_bars": 260,
-    "fetch_1d_bars": 260,
-    "heartbeat_utc_hour": 0
+    "long_atr_stop_multiplier": 2.5,
+    "long_min_stop_dist_pct": 0.025,
+    "long_max_stop_dist_pct": 0.10,
+    "short_atr_stop_multiplier": 2.0,
+    "short_min_stop_dist_pct": 0.025,
+    "short_max_stop_dist_pct": 0.09,
+    "max_long_funding_8h": 0.0008,
+    "min_short_funding_8h": -0.0005
   }
 }

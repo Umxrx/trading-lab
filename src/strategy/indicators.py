@@ -206,12 +206,10 @@ def align_macro_context(
 
         if cm > e200 and cm > e50:
             regime = "BULLISH"
-        elif cm > e200 and cm <= e50:
-            regime = "DISTRIBUTION"
-        elif abs(dist_pct) <= 0.03 and cm >= e50:
-            regime = "RANGE"
-        else:
+        elif cm < e200 and cm < e50:
             regime = "BEARISH"
+        else:
+            regime = "NEUTRAL"
 
         aligned.append(
             {
@@ -227,47 +225,69 @@ def align_macro_context(
     return aligned
 
 
-def build_btc_daily_gate(
+def build_btc_daily_regime(
     leader_bars_macro: list[dict],
     macro_ema_period: int = 200,
     fast_ema_period: int = 50,
-) -> list[tuple[int, bool]]:
+    slope_lookback: int = 5,
+) -> list[tuple[int, str]]:
     """
-    Zero-lookahead BTC Daily Risk-On / Risk-Off switch.
-    True whenever strictly closed BTC Daily Close > Daily 200 EMA AND > Daily 50 EMA.
+    Zero-lookahead 3-state BTC Daily Regime Switch:
+      - BULL:    Close > 200 EMA AND Close > 50 EMA
+      - BEAR:    Close < 200 EMA AND Close < 50 EMA AND 50 EMA sloping down
+      - NEUTRAL: Dead-zone between EMAs (100% cash, no new entries)
     """
     closes = [b["close"] for b in leader_bars_macro]
     ema200 = compute_ema(closes, macro_ema_period)
     ema50 = compute_ema(closes, fast_ema_period)
 
-    series: list[tuple[int, bool]] = []
+    series: list[tuple[int, str]] = []
     for i, b in enumerate(leader_bars_macro):
         e200 = ema200[i]
         e50 = ema50[i]
-        ok = bool(
-            e200 is not None
-            and e50 is not None
-            and b["close"] > e200
-            and b["close"] > e50
-        )
-        series.append((b["close_time"], ok))
+        e50_prev = ema50[i - slope_lookback] if i >= slope_lookback else None
+
+        if e200 is None or e50 is None or e50_prev is None:
+            regime = "NEUTRAL"
+        elif b["close"] > e200 and b["close"] > e50:
+            regime = "BULL"
+        elif b["close"] < e200 and b["close"] < e50 and e50 < e50_prev:
+            regime = "BEAR"
+        else:
+            regime = "NEUTRAL"
+
+        series.append((b["close_time"], regime))
     return series
 
 
-def align_leader_gate(
+def align_leader_regime(
     bars_exec: list[dict],
-    leader_series: list[tuple[int, bool]] | None,
-) -> list[bool]:
+    leader_series: list[tuple[int, str]] | None,
+) -> list[str]:
     if not leader_series:
-        return [True] * len(bars_exec)
-
-    aligned: list[bool] = []
+        return ["NEUTRAL"] * len(bars_exec)
+    aligned: list[str] = []
     k = -1
     n_lead = len(leader_series)
-
     for b in bars_exec:
         ct = b["close_time"]
         while k + 1 < n_lead and leader_series[k + 1][0] <= ct:
             k += 1
-        aligned.append(leader_series[k][1] if k >= 0 else False)
+        aligned.append(leader_series[k][1] if k >= 0 else "NEUTRAL")
+    return aligned
+
+
+def align_latest_funding(
+    bars_exec: list[dict],
+    funding_rows: list[dict],
+) -> list[float | None]:
+    """Zero-lookahead: maps the most recent strictly settled funding rate <= bar close_time."""
+    aligned: list[float | None] = []
+    k = -1
+    n_f = len(funding_rows)
+    for b in bars_exec:
+        ct = b["close_time"]
+        while k + 1 < n_f and funding_rows[k + 1]["funding_time"] <= ct:
+            k += 1
+        aligned.append(funding_rows[k]["funding_rate"] if k >= 0 else None)
     return aligned
