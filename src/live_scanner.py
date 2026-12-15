@@ -21,14 +21,21 @@ try:
         save_state,
         update_drawdown_stats,
     )
+    from src.chart_snapshot import render_trade_snapshot
     from src.strategy.engine import TradeSignal, generate_signals
     from src.strategy.indicators import (
         build_btc_daily_regime,
         compute_donchian_high,
         compute_donchian_low,
         compute_ema,
+        compute_rolling_vwap,
+        compute_volume_ma,
     )
 except ImportError:
+    try:
+        from chart_snapshot import render_trade_snapshot
+    except ImportError:
+        render_trade_snapshot = None  # type: ignore[assignment]
     from paper_state import (
         compute_equity,
         load_state,
@@ -44,6 +51,8 @@ except ImportError:
         compute_donchian_high,
         compute_donchian_low,
         compute_ema,
+        compute_rolling_vwap,
+        compute_volume_ma,
     )
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -161,6 +170,72 @@ def send_telegram(text: str, dry_run: bool = False, parse_mode: str = "HTML") ->
     raise RuntimeError("Telegram delivery failed after 4 attempts.")
 
 
+def send_telegram_photo(
+    image_bytes: bytes,
+    caption: str,
+    dry_run: bool = False,
+    parse_mode: str = "HTML",
+) -> None:
+    """Sends a PNG chart snapshot with HTML caption via Telegram sendPhoto, falling back to text on error."""
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+
+    safe_caption = _truncate_message(caption, max_len=1000)
+    active_mode = parse_mode if safe_caption == caption else ""
+
+    if dry_run or not token or not chat_id:
+        mode = "DRY-RUN" if dry_run else "NO-TG-CREDS"
+        preview = strip_html_tags(safe_caption)
+        kb = len(image_bytes) / 1024.0
+        print(f"\n--- [{mode} V3-A TELEGRAM PHOTO ({kb:.1f} KB) + CAPTION] ---\n{preview}\n--------------------------------------------------------")
+        return
+
+    url = f"https://api.telegram.org/bot{token}/sendPhoto"
+    for attempt in range(4):
+        data: dict[str, Any] = {
+            "chat_id": chat_id,
+            "caption": safe_caption if active_mode else strip_html_tags(safe_caption),
+        }
+        if active_mode:
+            data["parse_mode"] = active_mode
+        files = {"photo": ("v3a_trade_idea.png", image_bytes, "image/png")}
+
+        try:
+            resp = requests.post(url, data=data, files=files, timeout=25)
+        except requests.RequestException:
+            if attempt == 3:
+                send_telegram(caption, dry_run=dry_run, parse_mode=parse_mode)
+                return
+            time.sleep(1.5 * (attempt + 1))
+            continue
+
+        if resp.ok:
+            return
+
+        if resp.status_code == 429:
+            retry_after = 3.0
+            try:
+                body = resp.json()
+                retry_after = float(body.get("parameters", {}).get("retry_after", 3.0))
+            except ValueError:
+                pass
+            time.sleep(min(max(retry_after, 1.0), 30.0))
+            continue
+
+        if resp.status_code == 400 and active_mode and "parse entities" in resp.text.lower():
+            active_mode = ""
+            continue
+
+        if resp.status_code >= 500 and attempt < 3:
+            time.sleep(1.5 * (attempt + 1))
+            continue
+
+        send_telegram(caption, dry_run=dry_run, parse_mode=parse_mode)
+        return
+
+    send_telegram(caption, dry_run=dry_run, parse_mode=parse_mode)
+
+
 def _validate_candle(row: list) -> dict | None:
     try:
         o, h, l, c, v = float(row[1]), float(row[2]), float(row[3]), float(row[4]), float(row[5])
@@ -268,19 +343,22 @@ def fmt_row(label: str, value: str, width: int = 9) -> str:
 def process_4h_bar(
     ts: int,
     symbols: list[str],
+    bars_4h_by_sym: dict[str, list[dict]],
     bar_lookup: dict[str, dict[int, dict]],
     exit_dc_lookup: dict[str, dict[int, float | None]],
+    rvwap_by_sym: dict[str, list[float | None]],
+    vol_ma_by_sym: dict[str, list[float | None]],
     signals_by_sym_time: dict[tuple[str, int], TradeSignal],
     state: dict[str, Any],
     trade_log_path: Path,
     exec_cfg: dict[str, Any],
     fee_profile: dict[str, Any],
-) -> list[str]:
+) -> list[tuple[str, bytes | None]]:
     """
     Processes a single strictly closed 4H bar using frozen Run 010 Maker rules.
-    Returns clean, scannable HTML Telegram alert strings generated on this bar.
+    Returns (html_text, optional_png_bytes) alert tuples generated on this bar.
     """
-    alerts: list[str] = []
+    alerts: list[tuple[str, bytes | None]] = []
 
     use_maker = exec_cfg.get("primary_entry_mode", "maker_limit") == "maker_limit"
     risk_pct = float(exec_cfg["risk_per_trade_pct"])
@@ -346,15 +424,18 @@ def process_4h_bar(
                 pos["be_armed"] = True
                 dc_now = exit_dc_lookup.get(sym, {}).get(ts)
                 alerts.append(
-                    "\n".join(
-                        [
-                            f"<b>TP1 HIT (+{be_trigger_r:.1f}R)</b>  |  <b>{html.escape(sym)}</b>  <code>ACTION</code>",
-                            f"<i>{fmt_myt(ts)}</i>",
-                            "",
-                            fmt_row("Partial", f"Sold {partial_tp_pct*100:.0f}% @ {fmt_price(float(pos['tp1_price']))} <i>(Maker)</i>"),
-                            fmt_row("New Stop", f"<b>{fmt_price(float(pos['current_sl']))}</b>  <i>(Move SL to breakeven)</i>"),
-                            fmt_row("Runner", f"{(1.0-partial_tp_pct)*100:.0f}% trailing 10D Low ({fmt_price(dc_now)})"),
-                        ]
+                    (
+                        "\n".join(
+                            [
+                                f"<b>TP1 HIT (+{be_trigger_r:.1f}R)</b>  |  <b>{html.escape(sym)}</b>  <code>ACTION</code>",
+                                f"<i>{fmt_myt(ts)}</i>",
+                                "",
+                                fmt_row("Partial", f"Sold {partial_tp_pct*100:.0f}% @ {fmt_price(float(pos['tp1_price']))} <i>(Maker)</i>"),
+                                fmt_row("New Stop", f"<b>{fmt_price(float(pos['current_sl']))}</b>  <i>(Move SL to breakeven)</i>"),
+                                fmt_row("Runner", f"{(1.0-partial_tp_pct)*100:.0f}% trailing 10D Low ({fmt_price(dc_now)})"),
+                            ]
+                        ),
+                        None,
                     )
                 )
 
@@ -409,15 +490,18 @@ def process_4h_bar(
             wr = (int(state["stats"]["wins"]) / tot_trd * 100.0) if tot_trd > 0 else 0.0
             reason_nice = EXIT_REASON_LABELS.get(exit_reason, exit_reason)
             alerts.append(
-                "\n".join(
-                    [
-                        f"<b>POSITION CLOSED</b>  |  <b>{html.escape(sym)}</b>  <code>{r_mult:+.2f}R</code>",
-                        f"<i>{fmt_myt(ts)}  •  {html.escape(reason_nice)}</i>",
-                        "",
-                        fmt_row("Result", f"<b>{fmt_usd_signed(net_pnl)}</b>  <i>(Fees ${float(pos['total_fees']):.2f})</i>"),
-                        fmt_row("Price", f"{fmt_price(float(pos['entry_price']))} -> {fmt_price(final_exit_px)}"),
-                        fmt_row("Equity", f"${eq_now:.2f}  <i>({tot_trd} closed  |  {wr:.1f}% WR)</i>"),
-                    ]
+                (
+                    "\n".join(
+                        [
+                            f"<b>POSITION CLOSED</b>  |  <b>{html.escape(sym)}</b>  <code>{r_mult:+.2f}R</code>",
+                            f"<i>{fmt_myt(ts)}  •  {html.escape(reason_nice)}</i>",
+                            "",
+                            fmt_row("Result", f"<b>{fmt_usd_signed(net_pnl)}</b>  <i>(Fees ${float(pos['total_fees']):.2f})</i>"),
+                            fmt_row("Price", f"{fmt_price(float(pos['entry_price']))} -> {fmt_price(final_exit_px)}"),
+                            fmt_row("Equity", f"${eq_now:.2f}  <i>({tot_trd} closed  |  {wr:.1f}% WR)</i>"),
+                        ]
+                    ),
+                    None,
                 )
             )
 
@@ -449,13 +533,16 @@ def process_4h_bar(
         # Gap-down guard: cancel limit order if bar opens already at or below hard stop
         if b["open"] <= stop_loss:
             alerts.append(
-                "\n".join(
-                    [
-                        f"<b>LIMIT CANCELED</b>  |  <b>{html.escape(sym)}</b>",
-                        f"<i>{fmt_myt(ts)}</i>",
-                        "",
-                        fmt_row("Reason", f"Opened below hard stop ({fmt_price(b['open'])} &lt;= {fmt_price(stop_loss)})"),
-                    ]
+                (
+                    "\n".join(
+                        [
+                            f"<b>LIMIT CANCELED</b>  |  <b>{html.escape(sym)}</b>",
+                            f"<i>{fmt_myt(ts)}</i>",
+                            "",
+                            fmt_row("Reason", f"Opened below hard stop ({fmt_price(b['open'])} &lt;= {fmt_price(stop_loss)})"),
+                        ]
+                    ),
+                    None,
                 )
             )
             del pending_orders[sym]
@@ -526,15 +613,18 @@ def process_4h_bar(
                         record_closed_trade(state, trade_log_path, trade_row, prices_at_ts)
                         eq_now = compute_equity(state, prices_at_ts)
                         alerts.append(
-                            "\n".join(
-                                [
-                                    f"<b>POSITION CLOSED</b>  |  <b>{html.escape(sym)}</b>  <code>{r_mult:+.2f}R</code>",
-                                    f"<i>{fmt_myt(ts)}  •  Same-Bar Stop-Loss</i>",
-                                    "",
-                                    fmt_row("Result", f"<b>{fmt_usd_signed(net)}</b>  <i>(Fees ${tot_fees:.2f})</i>"),
-                                    fmt_row("Price", f"{fmt_price(fill_price)} -> {fmt_price(sl_px)}"),
-                                    fmt_row("Equity", f"${eq_now:.2f}"),
-                                ]
+                            (
+                                "\n".join(
+                                    [
+                                        f"<b>POSITION CLOSED</b>  |  <b>{html.escape(sym)}</b>  <code>{r_mult:+.2f}R</code>",
+                                        f"<i>{fmt_myt(ts)}  •  Same-Bar Stop-Loss</i>",
+                                        "",
+                                        fmt_row("Result", f"<b>{fmt_usd_signed(net)}</b>  <i>(Fees ${tot_fees:.2f})</i>"),
+                                        fmt_row("Price", f"{fmt_price(fill_price)} -> {fmt_price(sl_px)}"),
+                                        fmt_row("Equity", f"${eq_now:.2f}"),
+                                    ]
+                                ),
+                                None,
                             )
                         )
                     else:
@@ -563,29 +653,35 @@ def process_4h_bar(
                         }
                         dc_now = exit_dc_lookup.get(sym, {}).get(ts)
                         alerts.append(
-                            "\n".join(
-                                [
-                                    f"<b>ORDER FILLED</b>  |  <b>{html.escape(sym)}</b>  <code>PAPER</code>",
-                                    f"<i>{fmt_myt(ts)}  •  Slot {len(open_positions)}/{max_open_positions}</i>",
-                                    "",
-                                    fmt_row("Entry", f"<b>{fmt_price(fill_price)}</b>"),
-                                    fmt_row("Size", f"${notional:.2f}  <i>(Risk ${actual_risk_usd:.2f})</i>"),
-                                    fmt_row("Hard Stop", f"{fmt_price(stop_loss)}  <i>(-{stop_dist_pct*100:.2f}%)</i>"),
-                                    fmt_row("TP1 (25%)", f"{fmt_price(tp1_price)}  <i>(+{be_trigger_r:.1f}R Maker)</i>"),
-                                    fmt_row("10D Low", f"{fmt_price(dc_now)}"),
-                                ]
+                            (
+                                "\n".join(
+                                    [
+                                        f"<b>ORDER FILLED</b>  |  <b>{html.escape(sym)}</b>  <code>PAPER</code>",
+                                        f"<i>{fmt_myt(ts)}  •  Slot {len(open_positions)}/{max_open_positions}</i>",
+                                        "",
+                                        fmt_row("Entry", f"<b>{fmt_price(fill_price)}</b>"),
+                                        fmt_row("Size", f"${notional:.2f}  <i>(Risk ${actual_risk_usd:.2f})</i>"),
+                                        fmt_row("Hard Stop", f"{fmt_price(stop_loss)}  <i>(-{stop_dist_pct*100:.2f}%)</i>"),
+                                        fmt_row("TP1 (25%)", f"{fmt_price(tp1_price)}  <i>(+{be_trigger_r:.1f}R Maker)</i>"),
+                                        fmt_row("10D Low", f"{fmt_price(dc_now)}"),
+                                    ]
+                                ),
+                                None,
                             )
                         )
             del pending_orders[sym]
         elif int(pend["bars_waited"]) >= limit_expiry_bars:
             alerts.append(
-                "\n".join(
-                    [
-                        f"<b>LIMIT EXPIRED</b>  |  <b>{html.escape(sym)}</b>",
-                        f"<i>{fmt_myt(ts)}</i>",
-                        "",
-                        fmt_row("Limit Px", f"{fmt_price(float(pend['limit_price']))}  <i>(Unfilled after {limit_expiry_bars*4}h — canceled)</i>"),
-                    ]
+                (
+                    "\n".join(
+                        [
+                            f"<b>LIMIT EXPIRED</b>  |  <b>{html.escape(sym)}</b>",
+                            f"<i>{fmt_myt(ts)}</i>",
+                            "",
+                            fmt_row("Limit Px", f"{fmt_price(float(pend['limit_price']))}  <i>(Unfilled after {limit_expiry_bars*4}h — canceled)</i>"),
+                        ]
+                    ),
+                    None,
                 )
             )
             del pending_orders[sym]
@@ -628,26 +724,50 @@ def process_4h_bar(
             "bars_waited": 0,
         }
 
-        alerts.append(
-            "\n".join(
-                [
-                    f"<b>BREAKOUT SIGNAL</b>  |  <b>{html.escape(sym)}</b>  <code>4H</code>",
-                    f"<i>{fmt_myt(ts)}  •  Score {sig.confluence_score}/100</i>",
-                    "",
-                    "<b>ACTION PLAN</b>  <i>(Hata MY Maker)</i>",
-                    fmt_row("Limit Buy", f"<b>{fmt_price(limit_px)}</b>  <i>(-{limit_discount*100:.2f}%, valid {limit_expiry_bars*4}h)</i>"),
-                    fmt_row("Hard Stop", f"{fmt_price(sig.stop_loss)}  <i>(-{stop_dist_pct*100:.2f}%, 2.5x ATR)</i>"),
-                    fmt_row("TP1 (25%)", f"{fmt_price(tp1_est)}  <i>(+{be_trigger_r:.1f}R -> Move SL to BE)</i>"),
-                    fmt_row("Trail 75%", f"4H close &lt; 10D Low ({fmt_price(dc_now)})"),
-                    "",
-                    "<b>DATA PROOF</b>",
-                    fmt_row("20D High", f"{fmt_price(sig.breakout_level)} -> {fmt_price(sig.entry_ref)}"),
-                    fmt_row("30D VAH", f"{fmt_price(sig.vp_vah)}  <i>(POC {fmt_price(sig.vp_poc)})</i>"),
-                    fmt_row("7D VWAP", f"{fmt_price(sig.rolling_vwap)}  <i>(Rising)</i>"),
-                    fmt_row("Flow", f"{sig.vol_ratio:.2f}x Vol  |  Close {sig.close_pos*100:.0f}%  |  ATR {sig.atr_pct*100:.2f}%"),
-                ]
-            )
+        caption_html = "\n".join(
+            [
+                f"<b>BREAKOUT SIGNAL</b>  |  <b>{html.escape(sym)}</b>  <code>4H</code>",
+                f"<i>{fmt_myt(ts)}  •  Score {sig.confluence_score}/100</i>",
+                "",
+                "<b>ACTION PLAN</b>  <i>(Hata MY Maker)</i>",
+                fmt_row("Limit Buy", f"<b>{fmt_price(limit_px)}</b>  <i>(-{limit_discount*100:.2f}%, valid {limit_expiry_bars*4}h)</i>"),
+                fmt_row("Hard Stop", f"{fmt_price(sig.stop_loss)}  <i>(-{stop_dist_pct*100:.2f}%, 2.5x ATR)</i>"),
+                fmt_row("TP1 (25%)", f"{fmt_price(tp1_est)}  <i>(+{be_trigger_r:.1f}R -> Move SL to BE)</i>"),
+                fmt_row("Trail 75%", f"4H close &lt; 10D Low ({fmt_price(dc_now)})"),
+                "",
+                "<b>DATA PROOF</b>",
+                fmt_row("20D High", f"{fmt_price(sig.breakout_level)} -> {fmt_price(sig.entry_ref)}"),
+                fmt_row("30D VAH", f"{fmt_price(sig.vp_vah)}  <i>(POC {fmt_price(sig.vp_poc)})</i>"),
+                fmt_row("7D VWAP", f"{fmt_price(sig.rolling_vwap)}  <i>(Rising)</i>"),
+                fmt_row("Flow", f"{sig.vol_ratio:.2f}x Vol  |  Close {sig.close_pos*100:.0f}%  |  ATR {sig.atr_pct*100:.2f}%"),
+            ]
         )
+
+        chart_png: bytes | None = None
+        if render_trade_snapshot is not None and sym in bars_4h_by_sym:
+            try:
+                end_idx = sig.bar_index + 1
+                chart_png = render_trade_snapshot(
+                    symbol=sym,
+                    side="LONG",
+                    bars=bars_4h_by_sym[sym][:end_idx],
+                    rvwap_series=rvwap_by_sym.get(sym, [])[:end_idx],
+                    vol_ma_series=vol_ma_by_sym.get(sym, [])[:end_idx],
+                    entry_limit=limit_px,
+                    stop_loss=sig.stop_loss,
+                    tp1_price=tp1_est,
+                    breakout_level=sig.breakout_level,
+                    vp_edge_price=sig.vp_vah,
+                    vp_edge_label="30D VAH",
+                    confluence_score=sig.confluence_score,
+                    signal_close_ms=ts,
+                    strategy_label="V3-A SPOT · HATA MY MAKER",
+                    be_trigger_r=be_trigger_r,
+                )
+            except Exception:
+                chart_png = None
+
+        alerts.append((caption_html, chart_png))
 
     update_drawdown_stats(state, prices_at_ts)
     return alerts
@@ -783,6 +903,8 @@ def run_scanner(dry_run: bool = False, force_heartbeat: bool = False) -> None:
     trade_log_path = ROOT_DIR / live_cfg.get("trade_log_file", "state/paper_trades.csv")
     initial_cap = float(exec_cfg["initial_capital_usd"])
     exit_dc_bars = int(exec_cfg.get("exit_donchian_bars", 60))
+    rvwap_bars = int(strat_cfg.get("rolling_vwap_bars", 42))
+    vol_ma_period = int(strat_cfg.get("vol_ma_period", 20))
 
     primary_key = exec_cfg.get("primary_fee_profile", "hata_my_tier1")
     fee_profile = exec_cfg["exchange_fee_profiles"][primary_key]
@@ -794,6 +916,8 @@ def run_scanner(dry_run: bool = False, force_heartbeat: bool = False) -> None:
     bars_1d_by_sym: dict[str, list[dict]] = {}
     bar_lookup: dict[str, dict[int, dict]] = {}
     exit_dc_lookup: dict[str, dict[int, float | None]] = {}
+    rvwap_by_sym: dict[str, list[float | None]] = {}
+    vol_ma_by_sym: dict[str, list[float | None]] = {}
     fetch_warnings: list[str] = []
 
     for sym in symbols:
@@ -807,6 +931,9 @@ def run_scanner(dry_run: bool = False, force_heartbeat: bool = False) -> None:
             bar_lookup[sym] = {b["close_time"]: b for b in b4}
             dc_lows = compute_donchian_low(b4, exit_dc_bars)
             exit_dc_lookup[sym] = {b4[idx]["close_time"]: dc_lows[idx] for idx in range(len(b4))}
+            rv_raw = compute_rolling_vwap(b4, rvwap_bars)
+            rvwap_by_sym[sym] = [item["rolling_vwap"] if item is not None else None for item in rv_raw]
+            vol_ma_by_sym[sym] = compute_volume_ma(b4, vol_ma_period)
         except Exception as exc:
             if sym == leader_sym:
                 raise RuntimeError(f"Leader symbol {leader_sym} data unavailable: {exc}") from None
@@ -854,8 +981,11 @@ def run_scanner(dry_run: bool = False, force_heartbeat: bool = False) -> None:
             bar_alerts = process_4h_bar(
                 ts,
                 active_symbols,
+                bars_4h_by_sym,
                 bar_lookup,
                 exit_dc_lookup,
+                rvwap_by_sym,
+                vol_ma_by_sym,
                 signals_by_sym_time,
                 state,
                 trade_log_path,
@@ -866,8 +996,11 @@ def run_scanner(dry_run: bool = False, force_heartbeat: bool = False) -> None:
             # Persist state BEFORE Telegram delivery so a transient outage never double-books trades
             if not dry_run:
                 save_state(state_path, state)
-            for msg in bar_alerts:
-                send_telegram(msg, dry_run=dry_run)
+            for msg, photo_bytes in bar_alerts:
+                if photo_bytes:
+                    send_telegram_photo(photo_bytes, msg, dry_run=dry_run)
+                else:
+                    send_telegram(msg, dry_run=dry_run)
                 sent_count += 1
                 if not dry_run:
                     time.sleep(0.4)
