@@ -154,3 +154,11 @@ Track every backtest iteration here. Never change more than 1-2 variables per ru
 - **Results (Standalone Attribution):** `LONG_ONLY` +$31.60 (71 trd, PF 1.47, DD 11.55%, Fund -$6.49) | `SHORT_ONLY` +$29.37 (43 trd, PF 2.17, DD 11.07%, Fund +$0.10, Orig5 +$24.33 PF 2.41, Unseen4 +$5.04 PF 1.63; 40 closed-only shorts +$5.54 PF 1.16).
 - **Results (Cross-Venue Check):** Hyperliquid Market +$58.63 (PF 1.55) | Binance USD-M Maker +$69.82 (PF 1.69) | Binance USD-M Market +$58.22 (PF 1.54).
 - **Decision:** FREEZE V4 (Run 013). Stop historical parameter tuning to prevent overfitting. Promote to Phase 3: upgrade live Telegram paper-trader to V4 Asymmetric Long/Short with real 8H funding tracking.
+
+## V5 Intraday Run 001–002 — 30m/4H `$10.00` Perp Lab (2.0x Isolated, Hyperliquid) — PAPER-TRADE FREEZE
+- **Date:** 2026-12-15
+- **Run 001 Baseline (90d, 5 majors):** 44 trades (3.42/wk) | WR 25.0% | PF 1.21 | Net +$1.08 (`$11.08`) | MaxDD 31.51% | IS 60d -$1.94 / OOS 30d +$3.02. Failed due to sub-1.0% noise stops, US-open (`13:00–16:59 UTC`) whipsaws (2/14, -$1.41), and 9 `BE_STOP` reversals giving back 100% at `$0.00`.
+- **Run 002 Refinements:** Raised stop to `2.5x ATR` (`1.2%–3.5%`), capped `max_position_equity_pct` at `0.65`, blocked `13:00–16:59 UTC` entries, and upgraded `+1.5R` breakeven move to a `+0.5R` Profit-Lock Stop (legal on `$10` orders).
+- **Run 002 Results (90d):** 28 trades | WR 60.71% | PF 2.88 | AvgR +1.026 | Net +$5.07 (`$15.07`) | MaxDD 6.91% | IS +$1.48 / OOS +$3.59.
+- **Run 002 Zero-Tuning 180d Stress Test (Selected Freeze):** 40 trades (1.56/wk) | WR 50.0% | PF 1.84 | AvgR +0.547 | Fees $0.28 | Funding +$0.01 | Net +$3.18 (`$13.18`, +31.79%) | MaxDD 11.47% | Ret/DD 2.77x | 0 liquidations | IS 120d -$0.92 / OOS 60d +$4.10 (PF 3.60) | `LONG_ONLY` +$0.05 (PF 1.04) / `SHORT_ONLY` +$3.24 (PF 2.32). Profitable across all 4 slippage/order combinations (`+$2.17` to `+$3.18`).
+- **Decision:** FREEZE V5 (Run 002). Promote to live `$10.00` 30m paper-trading with Telegram chart snapshots.

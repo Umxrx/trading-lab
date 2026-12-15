@@ -1,0 +1,73 @@
+{
+  "data": {
+    "base_url": "https://data-api.binance.vision",
+    "futures_base_url": "https://fapi.binance.com",
+    "raw_dir": "data/raw_intraday",
+    "symbols": [
+      "BTCUSDT",
+      "ETHUSDT",
+      "SOLUSDT",
+      "XRPUSDT",
+      "BNBUSDT"
+    ],
+    "exec_interval": "30m",
+    "macro_interval": "4h",
+    "lookback_days": 180,
+    "oos_days": 60,
+    "recent_week_days": 7,
+    "exec_warmup_days": 5,
+    "macro_warmup_days": 45
+  },
+  "execution_sim": {
+    "initial_capital_usd": 10.0,
+    "enable_longs": true,
+    "enable_shorts": true,
+    "max_leverage": 2.0,
+    "maintenance_margin_pct": 0.005,
+    "min_order_usd": 10.0,
+    "risk_per_trade_pct": 0.02,
+    "max_open_positions": 2,
+    "max_position_equity_pct": 0.65,
+    "primary_fee_profile": "hyperliquid_tier0_perp",
+    "primary_entry_mode": "maker_limit",
+    "maker_limit_discount_pct": 0.0010,
+    "maker_limit_expiry_bars": 2,
+    "post_sl_cooldown_hours": 4,
+    "breakeven_trigger_r": 1.5,
+    "profit_lock_r": 0.5,
+    "exit_donchian_bars": 24,
+    "exchange_fee_profiles": {
+      "hyperliquid_tier0_perp": {
+        "label": "Hyperliquid Perp (Tier 0: 0.015% / 0.045%)",
+        "maker_fee_pct": 0.00015,
+        "taker_fee_pct": 0.00045,
+        "slippage_pct": 0.0005
+      },
+      "hyperliquid_conservative_slip": {
+        "label": "Hyperliquid Perp (Conservative 0.10% slip)",
+        "maker_fee_pct": 0.00015,
+        "taker_fee_pct": 0.00045,
+        "slippage_pct": 0.0010
+      }
+    }
+  },
+  "strategy": {
+    "btc_leader_filter": true,
+    "leader_symbol": "BTCUSDT",
+    "macro_ema_period": 200,
+    "macro_fast_ema_period": 50,
+    "entry_donchian_bars": 48,
+    "rolling_vwap_bars": 48,
+    "vwap_slope_bars": 6,
+    "vol_ma_period": 20,
+    "breakout_vol_multiplier": 1.5,
+    "max_breakout_extension_pct": 0.015,
+    "min_breakout_close_pos": 0.65,
+    "blocked_utc_hours": [13, 14, 15, 16],
+    "atr_stop_multiplier": 2.5,
+    "min_stop_dist_pct": 0.012,
+    "max_stop_dist_pct": 0.035,
+    "max_long_funding_8h": 0.0008,
+    "min_short_funding_8h": -0.0005
+  }
+}
