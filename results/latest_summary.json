@@ -1,0 +1,1063 @@
+{
+  "architecture": "V3A_DONCHIAN_VP_BREAKOUT",
+  "run_utc": "2026-12-15 00:45 UTC",
+  "exec_interval": "4h",
+  "macro_interval": "1d",
+  "period_days": 1095,
+  "is_days": 730,
+  "oos_days": 365,
+  "btc_leader_filter": true,
+  "btc_daily_risk_on_pct": 47.26,
+  "raw_signals_generated": 294,
+  "primary_fee_profile": "hata_my_tier1",
+  "primary_entry_mode": "market_open",
+  "signals_skipped_already_open": 123,
+  "signals_blocked_by_cooldown": 1,
+  "signals_blocked_by_max_pos": 95,
+  "unfilled_limit_orders": 0,
+  "exchange_ab_comparison": {
+    "luno_my_tier1": {
+      "label": "Luno Malaysia (Tier 1: 0.35% / 0.60%)",
+      "maker_fee_pct": 0.0035,
+      "taker_fee_pct": 0.006,
+      "market_open": {
+        "signals_skipped_already_open": 122,
+        "signals_blocked_by_cooldown": 1,
+        "signals_blocked_by_max_pos": 95,
+        "unfilled_limit_orders": 0,
+        "overall": {
+          "total_trades": 76,
+          "trades_per_month": 2.08,
+          "win_rate_pct": 43.42,
+          "profit_factor": 1.09,
+          "avg_r": 0.231,
+          "gross_pnl_usd": 36.48,
+          "total_fees_usd": 28.73,
+          "net_pnl_usd": 7.75,
+          "net_return_pct": 7.75,
+          "max_drawdown_pct": 16.1,
+          "statistically_weak": false
+        },
+        "in_sample_first_730d": {
+          "total_trades": 65,
+          "trades_per_month": 2.67,
+          "win_rate_pct": 46.15,
+          "profit_factor": 1.31,
+          "avg_r": 0.398,
+          "gross_pnl_usd": 46.22,
+          "total_fees_usd": 24.59,
+          "net_pnl_usd": 21.62,
+          "net_return_pct": 21.62,
+          "max_drawdown_pct": 16.1,
+          "statistically_weak": false
+        },
+        "out_of_sample_last_365d": {
+          "total_trades": 11,
+          "trades_per_month": 0.9,
+          "win_rate_pct": 27.27,
+          "profit_factor": 0.16,
+          "avg_r": -0.759,
+          "gross_pnl_usd": -9.73,
+          "total_fees_usd": 4.14,
+          "net_pnl_usd": -13.87,
+          "net_return_pct": -13.87,
+          "max_drawdown_pct": 14.58,
+          "statistically_weak": true
+        },
+        "by_basket": {
+          "original_5": {
+            "overall": {
+              "total_trades": 54,
+              "trades_per_month": 1.48,
+              "win_rate_pct": 40.74,
+              "profit_factor": 0.98,
+              "avg_r": 0.187,
+              "gross_pnl_usd": 19.17,
+              "total_fees_usd": 20.73,
+              "net_pnl_usd": -1.56,
+              "net_return_pct": -1.56,
+              "max_drawdown_pct": 19.65,
+              "statistically_weak": false
+            },
+            "in_sample_first_730d": {
+              "total_trades": 45,
+              "trades_per_month": 1.85,
+              "win_rate_pct": 44.44,
+              "profit_factor": 1.22,
+              "avg_r": 0.393,
+              "gross_pnl_usd": 28.1,
+              "total_fees_usd": 17.32,
+              "net_pnl_usd": 10.78,
+              "net_return_pct": 10.78,
+              "max_drawdown_pct": 19.65,
+              "statistically_weak": false
+            },
+            "out_of_sample_last_365d": {
+              "total_trades": 9,
+              "trades_per_month": 0.74,
+              "win_rate_pct": 22.22,
+              "profit_factor": 0.15,
+              "avg_r": -0.842,
+              "gross_pnl_usd": -8.93,
+              "total_fees_usd": 3.41,
+              "net_pnl_usd": -12.34,
+              "net_return_pct": -12.34,
+              "max_drawdown_pct": 13.06,
+              "statistically_weak": true
+            }
+          },
+          "unseen_4": {
+            "overall": {
+              "total_trades": 22,
+              "trades_per_month": 0.6,
+              "win_rate_pct": 50.0,
+              "profit_factor": 1.41,
+              "avg_r": 0.336,
+              "gross_pnl_usd": 17.31,
+              "total_fees_usd": 8.0,
+              "net_pnl_usd": 9.31,
+              "net_return_pct": 9.31,
+              "max_drawdown_pct": 8.36,
+              "statistically_weak": true
+            },
+            "in_sample_first_730d": {
+              "total_trades": 20,
+              "trades_per_month": 0.82,
+              "win_rate_pct": 50.0,
+              "profit_factor": 1.52,
+              "avg_r": 0.408,
+              "gross_pnl_usd": 18.12,
+              "total_fees_usd": 7.27,
+              "net_pnl_usd": 10.84,
+              "net_return_pct": 10.84,
+              "max_drawdown_pct": 7.07,
+              "statistically_weak": true
+            },
+            "out_of_sample_last_365d": {
+              "total_trades": 2,
+              "trades_per_month": 0.16,
+              "win_rate_pct": 50.0,
+              "profit_factor": 0.24,
+              "avg_r": -0.382,
+              "gross_pnl_usd": -0.8,
+              "total_fees_usd": 0.73,
+              "net_pnl_usd": -1.53,
+              "net_return_pct": -1.53,
+              "max_drawdown_pct": 2.0,
+              "statistically_weak": true
+            }
+          }
+        }
+      },
+      "maker_limit": {
+        "signals_skipped_already_open": 113,
+        "signals_blocked_by_cooldown": 1,
+        "signals_blocked_by_max_pos": 92,
+        "unfilled_limit_orders": 12,
+        "overall": {
+          "total_trades": 76,
+          "trades_per_month": 2.08,
+          "win_rate_pct": 46.05,
+          "profit_factor": 1.18,
+          "avg_r": 0.31,
+          "gross_pnl_usd": 37.24,
+          "total_fees_usd": 23.04,
+          "net_pnl_usd": 14.21,
+          "net_return_pct": 14.21,
+          "max_drawdown_pct": 18.36,
+          "statistically_weak": false
+        },
+        "in_sample_first_730d": {
+          "total_trades": 65,
+          "trades_per_month": 2.67,
+          "win_rate_pct": 49.23,
+          "profit_factor": 1.41,
+          "avg_r": 0.47,
+          "gross_pnl_usd": 45.65,
+          "total_fees_usd": 19.52,
+          "net_pnl_usd": 26.12,
+          "net_return_pct": 26.12,
+          "max_drawdown_pct": 18.36,
+          "statistically_weak": false
+        },
+        "out_of_sample_last_365d": {
+          "total_trades": 11,
+          "trades_per_month": 0.9,
+          "win_rate_pct": 27.27,
+          "profit_factor": 0.16,
+          "avg_r": -0.64,
+          "gross_pnl_usd": -8.4,
+          "total_fees_usd": 3.51,
+          "net_pnl_usd": -11.92,
+          "net_return_pct": -11.92,
+          "max_drawdown_pct": 13.48,
+          "statistically_weak": true
+        },
+        "by_basket": {
+          "original_5": {
+            "overall": {
+              "total_trades": 53,
+              "trades_per_month": 1.45,
+              "win_rate_pct": 45.28,
+              "profit_factor": 1.08,
+              "avg_r": 0.288,
+              "gross_pnl_usd": 20.63,
+              "total_fees_usd": 16.39,
+              "net_pnl_usd": 4.24,
+              "net_return_pct": 4.24,
+              "max_drawdown_pct": 19.11,
+              "statistically_weak": false
+            },
+            "in_sample_first_730d": {
+              "total_trades": 46,
+              "trades_per_month": 1.89,
+              "win_rate_pct": 47.83,
+              "profit_factor": 1.26,
+              "avg_r": 0.43,
+              "gross_pnl_usd": 25.9,
+              "total_fees_usd": 14.1,
+              "net_pnl_usd": 11.8,
+              "net_return_pct": 11.8,
+              "max_drawdown_pct": 19.11,
+              "statistically_weak": false
+            },
+            "out_of_sample_last_365d": {
+              "total_trades": 7,
+              "trades_per_month": 0.58,
+              "win_rate_pct": 28.57,
+              "profit_factor": 0.19,
+              "avg_r": -0.641,
+              "gross_pnl_usd": -5.26,
+              "total_fees_usd": 2.3,
+              "net_pnl_usd": -7.56,
+              "net_return_pct": -7.56,
+              "max_drawdown_pct": 9.2,
+              "statistically_weak": true
+            }
+          },
+          "unseen_4": {
+            "overall": {
+              "total_trades": 23,
+              "trades_per_month": 0.63,
+              "win_rate_pct": 47.83,
+              "profit_factor": 1.45,
+              "avg_r": 0.359,
+              "gross_pnl_usd": 16.61,
+              "total_fees_usd": 6.65,
+              "net_pnl_usd": 9.96,
+              "net_return_pct": 9.96,
+              "max_drawdown_pct": 7.65,
+              "statistically_weak": true
+            },
+            "in_sample_first_730d": {
+              "total_trades": 19,
+              "trades_per_month": 0.78,
+              "win_rate_pct": 52.63,
+              "profit_factor": 1.82,
+              "avg_r": 0.569,
+              "gross_pnl_usd": 19.75,
+              "total_fees_usd": 5.43,
+              "net_pnl_usd": 14.32,
+              "net_return_pct": 14.32,
+              "max_drawdown_pct": 7.65,
+              "statistically_weak": true
+            },
+            "out_of_sample_last_365d": {
+              "total_trades": 4,
+              "trades_per_month": 0.33,
+              "win_rate_pct": 25.0,
+              "profit_factor": 0.1,
+              "avg_r": -0.637,
+              "gross_pnl_usd": -3.14,
+              "total_fees_usd": 1.22,
+              "net_pnl_usd": -4.36,
+              "net_return_pct": -4.36,
+              "max_drawdown_pct": 4.8,
+              "statistically_weak": true
+            }
+          }
+        }
+      }
+    },
+    "hata_my_tier1": {
+      "label": "Hata Malaysia (Tier 1: 0.00% / 0.40%)",
+      "maker_fee_pct": 0.0,
+      "taker_fee_pct": 0.004,
+      "market_open": {
+        "signals_skipped_already_open": 123,
+        "signals_blocked_by_cooldown": 1,
+        "signals_blocked_by_max_pos": 95,
+        "unfilled_limit_orders": 0,
+        "overall": {
+          "total_trades": 75,
+          "trades_per_month": 2.05,
+          "win_rate_pct": 44.0,
+          "profit_factor": 1.22,
+          "avg_r": 0.324,
+          "gross_pnl_usd": 37.27,
+          "total_fees_usd": 19.13,
+          "net_pnl_usd": 18.15,
+          "net_return_pct": 18.15,
+          "max_drawdown_pct": 14.32,
+          "statistically_weak": false
+        },
+        "in_sample_first_730d": {
+          "total_trades": 64,
+          "trades_per_month": 2.63,
+          "win_rate_pct": 46.88,
+          "profit_factor": 1.49,
+          "avg_r": 0.497,
+          "gross_pnl_usd": 48.11,
+          "total_fees_usd": 16.2,
+          "net_pnl_usd": 31.92,
+          "net_return_pct": 31.92,
+          "max_drawdown_pct": 14.32,
+          "statistically_weak": false
+        },
+        "out_of_sample_last_365d": {
+          "total_trades": 11,
+          "trades_per_month": 0.9,
+          "win_rate_pct": 27.27,
+          "profit_factor": 0.18,
+          "avg_r": -0.688,
+          "gross_pnl_usd": -10.84,
+          "total_fees_usd": 2.93,
+          "net_pnl_usd": -13.77,
+          "net_return_pct": -13.77,
+          "max_drawdown_pct": 14.58,
+          "statistically_weak": true
+        },
+        "by_basket": {
+          "original_5": {
+            "overall": {
+              "total_trades": 53,
+              "trades_per_month": 1.45,
+              "win_rate_pct": 41.51,
+              "profit_factor": 1.11,
+              "avg_r": 0.293,
+              "gross_pnl_usd": 20.55,
+              "total_fees_usd": 13.8,
+              "net_pnl_usd": 6.75,
+              "net_return_pct": 6.75,
+              "max_drawdown_pct": 15.64,
+              "statistically_weak": false
+            },
+            "in_sample_first_730d": {
+              "total_trades": 44,
+              "trades_per_month": 1.81,
+              "win_rate_pct": 45.45,
+              "profit_factor": 1.42,
+              "avg_r": 0.511,
+              "gross_pnl_usd": 30.38,
+              "total_fees_usd": 11.37,
+              "net_pnl_usd": 19.01,
+              "net_return_pct": 19.01,
+              "max_drawdown_pct": 15.64,
+              "statistically_weak": false
+            },
+            "out_of_sample_last_365d": {
+              "total_trades": 9,
+              "trades_per_month": 0.74,
+              "win_rate_pct": 22.22,
+              "profit_factor": 0.17,
+              "avg_r": -0.768,
+              "gross_pnl_usd": -9.83,
+              "total_fees_usd": 2.43,
+              "net_pnl_usd": -12.26,
+              "net_return_pct": -12.26,
+              "max_drawdown_pct": 13.09,
+              "statistically_weak": true
+            }
+          },
+          "unseen_4": {
+            "overall": {
+              "total_trades": 22,
+              "trades_per_month": 0.6,
+              "win_rate_pct": 50.0,
+              "profit_factor": 1.51,
+              "avg_r": 0.396,
+              "gross_pnl_usd": 16.72,
+              "total_fees_usd": 5.33,
+              "net_pnl_usd": 11.39,
+              "net_return_pct": 11.39,
+              "max_drawdown_pct": 7.97,
+              "statistically_weak": true
+            },
+            "in_sample_first_730d": {
+              "total_trades": 20,
+              "trades_per_month": 0.82,
+              "win_rate_pct": 50.0,
+              "profit_factor": 1.63,
+              "avg_r": 0.469,
+              "gross_pnl_usd": 17.73,
+              "total_fees_usd": 4.83,
+              "net_pnl_usd": 12.91,
+              "net_return_pct": 12.91,
+              "max_drawdown_pct": 6.72,
+              "statistically_weak": true
+            },
+            "out_of_sample_last_365d": {
+              "total_trades": 2,
+              "trades_per_month": 0.16,
+              "win_rate_pct": 50.0,
+              "profit_factor": 0.28,
+              "avg_r": -0.33,
+              "gross_pnl_usd": -1.01,
+              "total_fees_usd": 0.5,
+              "net_pnl_usd": -1.51,
+              "net_return_pct": -1.51,
+              "max_drawdown_pct": 2.09,
+              "statistically_weak": true
+            }
+          }
+        }
+      },
+      "maker_limit": {
+        "signals_skipped_already_open": 110,
+        "signals_blocked_by_cooldown": 1,
+        "signals_blocked_by_max_pos": 97,
+        "unfilled_limit_orders": 12,
+        "overall": {
+          "total_trades": 74,
+          "trades_per_month": 2.03,
+          "win_rate_pct": 45.95,
+          "profit_factor": 1.37,
+          "avg_r": 0.427,
+          "gross_pnl_usd": 35.87,
+          "total_fees_usd": 9.09,
+          "net_pnl_usd": 26.78,
+          "net_return_pct": 26.78,
+          "max_drawdown_pct": 16.23,
+          "statistically_weak": false
+        },
+        "in_sample_first_730d": {
+          "total_trades": 63,
+          "trades_per_month": 2.59,
+          "win_rate_pct": 49.21,
+          "profit_factor": 1.66,
+          "avg_r": 0.597,
+          "gross_pnl_usd": 45.63,
+          "total_fees_usd": 7.57,
+          "net_pnl_usd": 38.06,
+          "net_return_pct": 38.06,
+          "max_drawdown_pct": 16.23,
+          "statistically_weak": false
+        },
+        "out_of_sample_last_365d": {
+          "total_trades": 11,
+          "trades_per_month": 0.9,
+          "win_rate_pct": 27.27,
+          "profit_factor": 0.19,
+          "avg_r": -0.545,
+          "gross_pnl_usd": -9.75,
+          "total_fees_usd": 1.52,
+          "net_pnl_usd": -11.28,
+          "net_return_pct": -11.28,
+          "max_drawdown_pct": 12.22,
+          "statistically_weak": true
+        },
+        "by_basket": {
+          "original_5": {
+            "overall": {
+              "total_trades": 51,
+              "trades_per_month": 1.4,
+              "win_rate_pct": 45.1,
+              "profit_factor": 1.27,
+              "avg_r": 0.42,
+              "gross_pnl_usd": 20.07,
+              "total_fees_usd": 6.43,
+              "net_pnl_usd": 13.64,
+              "net_return_pct": 13.64,
+              "max_drawdown_pct": 15.35,
+              "statistically_weak": false
+            },
+            "in_sample_first_730d": {
+              "total_trades": 44,
+              "trades_per_month": 1.81,
+              "win_rate_pct": 47.73,
+              "profit_factor": 1.5,
+              "avg_r": 0.574,
+              "gross_pnl_usd": 26.16,
+              "total_fees_usd": 5.43,
+              "net_pnl_usd": 20.74,
+              "net_return_pct": 20.74,
+              "max_drawdown_pct": 15.35,
+              "statistically_weak": false
+            },
+            "out_of_sample_last_365d": {
+              "total_trades": 7,
+              "trades_per_month": 0.58,
+              "win_rate_pct": 28.57,
+              "profit_factor": 0.23,
+              "avg_r": -0.547,
+              "gross_pnl_usd": -6.1,
+              "total_fees_usd": 1.0,
+              "net_pnl_usd": -7.1,
+              "net_return_pct": -7.1,
+              "max_drawdown_pct": 8.09,
+              "statistically_weak": true
+            }
+          },
+          "unseen_4": {
+            "overall": {
+              "total_trades": 23,
+              "trades_per_month": 0.63,
+              "win_rate_pct": 47.83,
+              "profit_factor": 1.61,
+              "avg_r": 0.443,
+              "gross_pnl_usd": 15.81,
+              "total_fees_usd": 2.67,
+              "net_pnl_usd": 13.14,
+              "net_return_pct": 13.14,
+              "max_drawdown_pct": 6.83,
+              "statistically_weak": true
+            },
+            "in_sample_first_730d": {
+              "total_trades": 19,
+              "trades_per_month": 0.78,
+              "win_rate_pct": 52.63,
+              "profit_factor": 2.04,
+              "avg_r": 0.65,
+              "gross_pnl_usd": 19.46,
+              "total_fees_usd": 2.14,
+              "net_pnl_usd": 17.32,
+              "net_return_pct": 17.32,
+              "max_drawdown_pct": 6.83,
+              "statistically_weak": true
+            },
+            "out_of_sample_last_365d": {
+              "total_trades": 4,
+              "trades_per_month": 0.33,
+              "win_rate_pct": 25.0,
+              "profit_factor": 0.13,
+              "avg_r": -0.541,
+              "gross_pnl_usd": -3.66,
+              "total_fees_usd": 0.52,
+              "net_pnl_usd": -4.18,
+              "net_return_pct": -4.18,
+              "max_drawdown_pct": 4.75,
+              "statistically_weak": true
+            }
+          }
+        }
+      }
+    },
+    "binance_spot_vip0": {
+      "label": "Binance Spot (VIP 0: 0.10% / 0.10%)",
+      "maker_fee_pct": 0.001,
+      "taker_fee_pct": 0.001,
+      "market_open": {
+        "signals_skipped_already_open": 123,
+        "signals_blocked_by_cooldown": 1,
+        "signals_blocked_by_max_pos": 95,
+        "unfilled_limit_orders": 0,
+        "overall": {
+          "total_trades": 75,
+          "trades_per_month": 2.05,
+          "win_rate_pct": 44.0,
+          "profit_factor": 1.38,
+          "avg_r": 0.417,
+          "gross_pnl_usd": 35.0,
+          "total_fees_usd": 5.34,
+          "net_pnl_usd": 29.66,
+          "net_return_pct": 29.66,
+          "max_drawdown_pct": 11.92,
+          "statistically_weak": false
+        },
+        "in_sample_first_730d": {
+          "total_trades": 64,
+          "trades_per_month": 2.63,
+          "win_rate_pct": 46.88,
+          "profit_factor": 1.7,
+          "avg_r": 0.591,
+          "gross_pnl_usd": 47.17,
+          "total_fees_usd": 4.51,
+          "net_pnl_usd": 42.66,
+          "net_return_pct": 42.66,
+          "max_drawdown_pct": 11.92,
+          "statistically_weak": false
+        },
+        "out_of_sample_last_365d": {
+          "total_trades": 11,
+          "trades_per_month": 0.9,
+          "win_rate_pct": 27.27,
+          "profit_factor": 0.22,
+          "avg_r": -0.594,
+          "gross_pnl_usd": -12.17,
+          "total_fees_usd": 0.83,
+          "net_pnl_usd": -13.0,
+          "net_return_pct": -13.0,
+          "max_drawdown_pct": 14.31,
+          "statistically_weak": true
+        },
+        "by_basket": {
+          "original_5": {
+            "overall": {
+              "total_trades": 53,
+              "trades_per_month": 1.45,
+              "win_rate_pct": 41.51,
+              "profit_factor": 1.28,
+              "avg_r": 0.397,
+              "gross_pnl_usd": 19.26,
+              "total_fees_usd": 3.83,
+              "net_pnl_usd": 15.43,
+              "net_return_pct": 15.43,
+              "max_drawdown_pct": 12.71,
+              "statistically_weak": false
+            },
+            "in_sample_first_730d": {
+              "total_trades": 44,
+              "trades_per_month": 1.81,
+              "win_rate_pct": 45.45,
+              "profit_factor": 1.65,
+              "avg_r": 0.613,
+              "gross_pnl_usd": 30.12,
+              "total_fees_usd": 3.15,
+              "net_pnl_usd": 26.97,
+              "net_return_pct": 26.97,
+              "max_drawdown_pct": 12.71,
+              "statistically_weak": false
+            },
+            "out_of_sample_last_365d": {
+              "total_trades": 9,
+              "trades_per_month": 0.74,
+              "win_rate_pct": 22.22,
+              "profit_factor": 0.21,
+              "avg_r": -0.663,
+              "gross_pnl_usd": -10.86,
+              "total_fees_usd": 0.68,
+              "net_pnl_usd": -11.54,
+              "net_return_pct": -11.54,
+              "max_drawdown_pct": 12.87,
+              "statistically_weak": true
+            }
+          },
+          "unseen_4": {
+            "overall": {
+              "total_trades": 22,
+              "trades_per_month": 0.6,
+              "win_rate_pct": 50.0,
+              "profit_factor": 1.66,
+              "avg_r": 0.466,
+              "gross_pnl_usd": 15.74,
+              "total_fees_usd": 1.51,
+              "net_pnl_usd": 14.23,
+              "net_return_pct": 14.23,
+              "max_drawdown_pct": 7.35,
+              "statistically_weak": true
+            },
+            "in_sample_first_730d": {
+              "total_trades": 20,
+              "trades_per_month": 0.82,
+              "win_rate_pct": 50.0,
+              "profit_factor": 1.81,
+              "avg_r": 0.541,
+              "gross_pnl_usd": 17.05,
+              "total_fees_usd": 1.36,
+              "net_pnl_usd": 15.7,
+              "net_return_pct": 15.7,
+              "max_drawdown_pct": 6.39,
+              "statistically_weak": true
+            },
+            "out_of_sample_last_365d": {
+              "total_trades": 2,
+              "trades_per_month": 0.16,
+              "win_rate_pct": 50.0,
+              "profit_factor": 0.31,
+              "avg_r": -0.28,
+              "gross_pnl_usd": -1.31,
+              "total_fees_usd": 0.15,
+              "net_pnl_usd": -1.46,
+              "net_return_pct": -1.46,
+              "max_drawdown_pct": 2.11,
+              "statistically_weak": true
+            }
+          }
+        }
+      },
+      "maker_limit": {
+        "signals_skipped_already_open": 110,
+        "signals_blocked_by_cooldown": 1,
+        "signals_blocked_by_max_pos": 97,
+        "unfilled_limit_orders": 12,
+        "overall": {
+          "total_trades": 74,
+          "trades_per_month": 2.03,
+          "win_rate_pct": 45.95,
+          "profit_factor": 1.43,
+          "avg_r": 0.453,
+          "gross_pnl_usd": 35.2,
+          "total_fees_usd": 5.22,
+          "net_pnl_usd": 29.99,
+          "net_return_pct": 29.99,
+          "max_drawdown_pct": 15.49,
+          "statistically_weak": false
+        },
+        "in_sample_first_730d": {
+          "total_trades": 63,
+          "trades_per_month": 2.59,
+          "win_rate_pct": 49.21,
+          "profit_factor": 1.73,
+          "avg_r": 0.623,
+          "gross_pnl_usd": 45.34,
+          "total_fees_usd": 4.37,
+          "net_pnl_usd": 40.97,
+          "net_return_pct": 40.97,
+          "max_drawdown_pct": 15.49,
+          "statistically_weak": false
+        },
+        "out_of_sample_last_365d": {
+          "total_trades": 11,
+          "trades_per_month": 0.9,
+          "win_rate_pct": 27.27,
+          "profit_factor": 0.2,
+          "avg_r": -0.519,
+          "gross_pnl_usd": -10.14,
+          "total_fees_usd": 0.85,
+          "net_pnl_usd": -10.99,
+          "net_return_pct": -10.99,
+          "max_drawdown_pct": 11.94,
+          "statistically_weak": true
+        },
+        "by_basket": {
+          "original_5": {
+            "overall": {
+              "total_trades": 51,
+              "trades_per_month": 1.4,
+              "win_rate_pct": 45.1,
+              "profit_factor": 1.33,
+              "avg_r": 0.45,
+              "gross_pnl_usd": 19.73,
+              "total_fees_usd": 3.67,
+              "net_pnl_usd": 16.06,
+              "net_return_pct": 16.06,
+              "max_drawdown_pct": 14.45,
+              "statistically_weak": false
+            },
+            "in_sample_first_730d": {
+              "total_trades": 44,
+              "trades_per_month": 1.81,
+              "win_rate_pct": 47.73,
+              "profit_factor": 1.57,
+              "avg_r": 0.605,
+              "gross_pnl_usd": 26.06,
+              "total_fees_usd": 3.12,
+              "net_pnl_usd": 22.95,
+              "net_return_pct": 22.95,
+              "max_drawdown_pct": 14.45,
+              "statistically_weak": false
+            },
+            "out_of_sample_last_365d": {
+              "total_trades": 7,
+              "trades_per_month": 0.58,
+              "win_rate_pct": 28.57,
+              "profit_factor": 0.24,
+              "avg_r": -0.52,
+              "gross_pnl_usd": -6.33,
+              "total_fees_usd": 0.56,
+              "net_pnl_usd": -6.89,
+              "net_return_pct": -6.89,
+              "max_drawdown_pct": 7.89,
+              "statistically_weak": true
+            }
+          },
+          "unseen_4": {
+            "overall": {
+              "total_trades": 23,
+              "trades_per_month": 0.63,
+              "win_rate_pct": 47.83,
+              "profit_factor": 1.66,
+              "avg_r": 0.46,
+              "gross_pnl_usd": 15.48,
+              "total_fees_usd": 1.55,
+              "net_pnl_usd": 13.93,
+              "net_return_pct": 13.93,
+              "max_drawdown_pct": 6.62,
+              "statistically_weak": true
+            },
+            "in_sample_first_730d": {
+              "total_trades": 19,
+              "trades_per_month": 0.78,
+              "win_rate_pct": 52.63,
+              "profit_factor": 2.1,
+              "avg_r": 0.667,
+              "gross_pnl_usd": 19.28,
+              "total_fees_usd": 1.25,
+              "net_pnl_usd": 18.03,
+              "net_return_pct": 18.03,
+              "max_drawdown_pct": 6.62,
+              "statistically_weak": true
+            },
+            "out_of_sample_last_365d": {
+              "total_trades": 4,
+              "trades_per_month": 0.33,
+              "win_rate_pct": 25.0,
+              "profit_factor": 0.13,
+              "avg_r": -0.519,
+              "gross_pnl_usd": -3.81,
+              "total_fees_usd": 0.3,
+              "net_pnl_usd": -4.1,
+              "net_return_pct": -4.1,
+              "max_drawdown_pct": 4.66,
+              "statistically_weak": true
+            }
+          }
+        }
+      }
+    }
+  },
+  "overall": {
+    "total_trades": 75,
+    "trades_per_month": 2.05,
+    "win_rate_pct": 44.0,
+    "profit_factor": 1.22,
+    "avg_r": 0.324,
+    "gross_pnl_usd": 37.27,
+    "total_fees_usd": 19.13,
+    "net_pnl_usd": 18.15,
+    "net_return_pct": 18.15,
+    "max_drawdown_pct": 14.32,
+    "statistically_weak": false
+  },
+  "in_sample_first_730d": {
+    "total_trades": 64,
+    "trades_per_month": 2.63,
+    "win_rate_pct": 46.88,
+    "profit_factor": 1.49,
+    "avg_r": 0.497,
+    "gross_pnl_usd": 48.11,
+    "total_fees_usd": 16.2,
+    "net_pnl_usd": 31.92,
+    "net_return_pct": 31.92,
+    "max_drawdown_pct": 14.32,
+    "statistically_weak": false
+  },
+  "out_of_sample_last_365d": {
+    "total_trades": 11,
+    "trades_per_month": 0.9,
+    "win_rate_pct": 27.27,
+    "profit_factor": 0.18,
+    "avg_r": -0.688,
+    "gross_pnl_usd": -10.84,
+    "total_fees_usd": 2.93,
+    "net_pnl_usd": -13.77,
+    "net_return_pct": -13.77,
+    "max_drawdown_pct": 14.58,
+    "statistically_weak": true
+  },
+  "by_basket": {
+    "original_5": {
+      "overall": {
+        "total_trades": 53,
+        "trades_per_month": 1.45,
+        "win_rate_pct": 41.51,
+        "profit_factor": 1.11,
+        "avg_r": 0.293,
+        "gross_pnl_usd": 20.55,
+        "total_fees_usd": 13.8,
+        "net_pnl_usd": 6.75,
+        "net_return_pct": 6.75,
+        "max_drawdown_pct": 15.64,
+        "statistically_weak": false
+      },
+      "in_sample_first_730d": {
+        "total_trades": 44,
+        "trades_per_month": 1.81,
+        "win_rate_pct": 45.45,
+        "profit_factor": 1.42,
+        "avg_r": 0.511,
+        "gross_pnl_usd": 30.38,
+        "total_fees_usd": 11.37,
+        "net_pnl_usd": 19.01,
+        "net_return_pct": 19.01,
+        "max_drawdown_pct": 15.64,
+        "statistically_weak": false
+      },
+      "out_of_sample_last_365d": {
+        "total_trades": 9,
+        "trades_per_month": 0.74,
+        "win_rate_pct": 22.22,
+        "profit_factor": 0.17,
+        "avg_r": -0.768,
+        "gross_pnl_usd": -9.83,
+        "total_fees_usd": 2.43,
+        "net_pnl_usd": -12.26,
+        "net_return_pct": -12.26,
+        "max_drawdown_pct": 13.09,
+        "statistically_weak": true
+      }
+    },
+    "unseen_4": {
+      "overall": {
+        "total_trades": 22,
+        "trades_per_month": 0.6,
+        "win_rate_pct": 50.0,
+        "profit_factor": 1.51,
+        "avg_r": 0.396,
+        "gross_pnl_usd": 16.72,
+        "total_fees_usd": 5.33,
+        "net_pnl_usd": 11.39,
+        "net_return_pct": 11.39,
+        "max_drawdown_pct": 7.97,
+        "statistically_weak": true
+      },
+      "in_sample_first_730d": {
+        "total_trades": 20,
+        "trades_per_month": 0.82,
+        "win_rate_pct": 50.0,
+        "profit_factor": 1.63,
+        "avg_r": 0.469,
+        "gross_pnl_usd": 17.73,
+        "total_fees_usd": 4.83,
+        "net_pnl_usd": 12.91,
+        "net_return_pct": 12.91,
+        "max_drawdown_pct": 6.72,
+        "statistically_weak": true
+      },
+      "out_of_sample_last_365d": {
+        "total_trades": 2,
+        "trades_per_month": 0.16,
+        "win_rate_pct": 50.0,
+        "profit_factor": 0.28,
+        "avg_r": -0.33,
+        "gross_pnl_usd": -1.01,
+        "total_fees_usd": 0.5,
+        "net_pnl_usd": -1.51,
+        "net_return_pct": -1.51,
+        "max_drawdown_pct": 2.09,
+        "statistically_weak": true
+      }
+    }
+  },
+  "by_symbol": {
+    "BTCUSDT": {
+      "total_trades": 14,
+      "trades_per_month": 0.38,
+      "win_rate_pct": 35.71,
+      "profit_factor": 1.55,
+      "avg_r": 0.757,
+      "gross_pnl_usd": 12.28,
+      "total_fees_usd": 4.13,
+      "net_pnl_usd": 8.15,
+      "net_return_pct": 8.15,
+      "max_drawdown_pct": 4.49,
+      "statistically_weak": true
+    },
+    "ETHUSDT": {
+      "total_trades": 11,
+      "trades_per_month": 0.3,
+      "win_rate_pct": 36.36,
+      "profit_factor": 1.54,
+      "avg_r": 0.814,
+      "gross_pnl_usd": 10.59,
+      "total_fees_usd": 3.07,
+      "net_pnl_usd": 7.52,
+      "net_return_pct": 7.52,
+      "max_drawdown_pct": 6.98,
+      "statistically_weak": true
+    },
+    "SOLUSDT": {
+      "total_trades": 13,
+      "trades_per_month": 0.36,
+      "win_rate_pct": 53.85,
+      "profit_factor": 0.57,
+      "avg_r": -0.226,
+      "gross_pnl_usd": -2.32,
+      "total_fees_usd": 3.09,
+      "net_pnl_usd": -5.41,
+      "net_return_pct": -5.41,
+      "max_drawdown_pct": 9.47,
+      "statistically_weak": true
+    },
+    "XRPUSDT": {
+      "total_trades": 9,
+      "trades_per_month": 0.25,
+      "win_rate_pct": 22.22,
+      "profit_factor": 0.47,
+      "avg_r": -0.39,
+      "gross_pnl_usd": -5.38,
+      "total_fees_usd": 2.33,
+      "net_pnl_usd": -7.71,
+      "net_return_pct": -7.71,
+      "max_drawdown_pct": 9.29,
+      "statistically_weak": true
+    },
+    "LINKUSDT": {
+      "total_trades": 6,
+      "trades_per_month": 0.16,
+      "win_rate_pct": 66.67,
+      "profit_factor": 2.06,
+      "avg_r": 0.409,
+      "gross_pnl_usd": 5.38,
+      "total_fees_usd": 1.18,
+      "net_pnl_usd": 4.2,
+      "net_return_pct": 4.2,
+      "max_drawdown_pct": 1.99,
+      "statistically_weak": true
+    },
+    "BNBUSDT": {
+      "total_trades": 10,
+      "trades_per_month": 0.27,
+      "win_rate_pct": 70.0,
+      "profit_factor": 1.58,
+      "avg_r": 0.209,
+      "gross_pnl_usd": 5.73,
+      "total_fees_usd": 2.76,
+      "net_pnl_usd": 2.97,
+      "net_return_pct": 2.97,
+      "max_drawdown_pct": 2.9,
+      "statistically_weak": true
+    },
+    "ADAUSDT": {
+      "total_trades": 4,
+      "trades_per_month": 0.11,
+      "win_rate_pct": 25.0,
+      "profit_factor": 3.43,
+      "avg_r": 2.627,
+      "gross_pnl_usd": 16.81,
+      "total_fees_usd": 0.94,
+      "net_pnl_usd": 15.87,
+      "net_return_pct": 15.87,
+      "max_drawdown_pct": 5.33,
+      "statistically_weak": true
+    },
+    "AVAXUSDT": {
+      "total_trades": 3,
+      "trades_per_month": 0.08,
+      "win_rate_pct": 66.67,
+      "profit_factor": 1.42,
+      "avg_r": 0.045,
+      "gross_pnl_usd": 1.24,
+      "total_fees_usd": 0.53,
+      "net_pnl_usd": 0.71,
+      "net_return_pct": 0.71,
+      "max_drawdown_pct": 1.69,
+      "statistically_weak": true
+    },
+    "LTCUSDT": {
+      "total_trades": 5,
+      "trades_per_month": 0.14,
+      "win_rate_pct": 20.0,
+      "profit_factor": 0.11,
+      "avg_r": -0.805,
+      "gross_pnl_usd": -7.05,
+      "total_fees_usd": 1.1,
+      "net_pnl_usd": -8.15,
+      "net_return_pct": -8.15,
+      "max_drawdown_pct": 8.15,
+      "statistically_weak": true
+    }
+  },
+  "assumptions": {
+    "btc_leader_gate": "BTC Daily Close > Daily 200 EMA AND Daily Close > Daily 50 EMA",
+    "entry_rule": "Fresh 4H close > prior 120-bar (20D) High, above 30D VAH & rising 7D Rolling VWAP, vol >= 1.2x MA20, extension <= 4.0%",
+    "stop_loss": "2.5x 4H ATR below entry, bounded 2.5%-10.0%",
+    "exit_mechanics": "Take 25% maker limit partial at +2.0R & arm BE stop; trail remaining 75% until 4H close < prior 60-bar (10D) Donchian Low",
+    "primary_entry_mode": "market_open",
+    "risk_per_trade_pct": 0.015,
+    "spot_only_max_position_pct": 0.33,
+    "max_open_positions": 3,
+    "post_sl_cooldown_hours": 24.0,
+    "intra_candle_order": "HARD_STOP_BEFORE_PARTIAL_TP_AND_DONCHIAN_TRAIL"
+  }
+}

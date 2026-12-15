@@ -1,0 +1,65 @@
+name: V3-A 4H Breakout Scanner & Paper Trader
+
+on:
+  schedule:
+    # 5 minutes after every 4H UTC candle close (Daily Heartbeat fires at 00:05 UTC / 08:05 MYT)
+    - cron: "5 0,4,8,12,16,20 * * *"
+  workflow_dispatch:
+    inputs:
+      force_heartbeat:
+        description: "Send BTC Risk-On/Risk-Off heartbeat immediately"
+        required: false
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: v3a-live-scanner
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install lightweight dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run V3-A Live Scanner
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ "${{ github.event.inputs.force_heartbeat }}" = "true" ]; then
+            python src/live_scanner.py --force-heartbeat
+          else
+            python src/live_scanner.py
+          fi
+
+      - name: Commit updated paper-trading state
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -d state ]; then
+            git add state/
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(state): update V3-A paper state [skip ci]"
+            git pull --rebase
+            git push
+          else
+            echo "No state changes to commit."
+          fi
