@@ -66,6 +66,7 @@ TELEGRAM_MAX_LEN = 4000
 EXIT_REASON_LABELS = {
     "STOP_LOSS": "Hard Stop-Loss",
     "SAME_BAR_STOP_LOSS": "Same-Bar Stop-Loss",
+    "BE_STOP": "Breakeven Stop (100%)",
     "LIQUIDATION": "Isolated Liquidation",
     "SAME_BAR_LIQUIDATION": "Same-Bar Liquidation",
     "TP1_25_THEN_BE_STOP": "TP1 + Breakeven Stop",
@@ -466,6 +467,37 @@ def fetch_recent_funding_rates(
     raise RuntimeError(" | ".join(errors))
 
 
+def fetch_hyperliquid_mids(symbols: list[str]) -> dict[str, float]:
+    """Fetches live Hyperliquid perp mid-prices in a single public /info allMids call."""
+    try:
+        resp = requests.post(
+            "https://api.hyperliquid.xyz/info",
+            json={"type": "allMids"},
+            timeout=10,
+        )
+        if not resp.ok:
+            return {}
+        raw = resp.json()
+        if not isinstance(raw, dict):
+            return {}
+    except Exception:
+        return {}
+
+    mids: dict[str, float] = {}
+    for sym in symbols:
+        base = sym[:-4] if sym.endswith("USDT") else sym
+        val = raw.get(base)
+        if val is None:
+            continue
+        try:
+            px = float(val)
+            if math.isfinite(px) and px > 0:
+                mids[sym] = px
+        except (TypeError, ValueError):
+            continue
+    return mids
+
+
 def map_funding_to_bars(bars: list[dict], funding_rows: list[dict]) -> dict[int, list[float]]:
     mapped: dict[int, list[float]] = {}
     if not bars or not funding_rows:
@@ -530,6 +562,8 @@ def process_4h_bar(
     exec_cfg: dict[str, Any],
     strat_cfg: dict[str, Any],
     fee_profile: dict[str, Any],
+    hl_mids: dict[str, float] | None = None,
+    latest_funding_8h: dict[str, float] | None = None,
 ) -> list[tuple[str, bytes | None]]:
     """
     Processes a single strictly closed 4H bar using frozen V4 Run 013 L/S Maker rules.
@@ -537,6 +571,7 @@ def process_4h_bar(
     """
     alerts: list[tuple[str, bytes | None]] = []
 
+    min_order_usd = float(exec_cfg.get("min_order_usd", 10.0))
     use_maker = exec_cfg.get("primary_entry_mode", "maker_limit") == "maker_limit"
     entry_mode_str = "MAKER_LIMIT" if use_maker else "MARKET_OPEN"
     max_leverage = max(1.0, float(exec_cfg.get("max_leverage", 1.0)))
@@ -625,8 +660,11 @@ def process_4h_bar(
             exited_all = True
             final_exit_px = fill_px
             if pos["be_armed"]:
-                pct_tag = int(round((long_partial_pct if side == "LONG" else short_partial_pct) * 100))
-                exit_reason = f"TP1_{pct_tag}_THEN_BE_STOP"
+                if pos.get("partial_taken", True):
+                    pct_tag = int(round((long_partial_pct if side == "LONG" else short_partial_pct) * 100))
+                    exit_reason = f"TP1_{pct_tag}_THEN_BE_STOP"
+                else:
+                    exit_reason = "BE_STOP"
             else:
                 exit_reason = "STOP_LOSS"
 
@@ -637,22 +675,27 @@ def process_4h_bar(
                 partial_pct = long_partial_pct if side == "LONG" else short_partial_pct
                 be_r = long_be_r if side == "LONG" else short_be_r
                 rem_qty = float(pos["remaining_qty"])
+                partial_taken = False
+                partial_notional = 0.0
                 if partial_pct > 0.0 and rem_qty > 0:
                     qty_part = float(pos["initial_qty"]) * partial_pct
-                    frac = min(1.0, qty_part / rem_qty)
-                    margin_release = float(pos["margin_locked"]) * frac
-                    entry_px = float(pos["entry_price"])
-                    pnl_part = (
-                        (tp1_px - entry_px) * qty_part
-                        if side == "LONG"
-                        else (entry_px - tp1_px) * qty_part
-                    )
-                    fee = (qty_part * tp1_px) * maker_fee
-                    state["cash_usd"] = float(state["cash_usd"]) + margin_release + pnl_part - fee
-                    pos["margin_locked"] = float(pos["margin_locked"]) - margin_release
-                    pos["remaining_qty"] = rem_qty - qty_part
-                    pos["realized_gross"] = float(pos["realized_gross"]) + pnl_part
-                    pos["total_fees"] = float(pos["total_fees"]) + fee
+                    partial_notional = qty_part * tp1_px
+                    if partial_notional >= min_order_usd:
+                        frac = min(1.0, qty_part / rem_qty)
+                        margin_release = float(pos["margin_locked"]) * frac
+                        entry_px = float(pos["entry_price"])
+                        pnl_part = (
+                            (tp1_px - entry_px) * qty_part
+                            if side == "LONG"
+                            else (entry_px - tp1_px) * qty_part
+                        )
+                        fee = (qty_part * tp1_px) * maker_fee
+                        state["cash_usd"] = float(state["cash_usd"]) + margin_release + pnl_part - fee
+                        pos["margin_locked"] = float(pos["margin_locked"]) - margin_release
+                        pos["remaining_qty"] = rem_qty - qty_part
+                        pos["realized_gross"] = float(pos["realized_gross"]) + pnl_part
+                        pos["total_fees"] = float(pos["total_fees"]) + fee
+                        partial_taken = True
 
                 entry_fee_ref = maker_fee if use_maker else taker_fee
                 entry_px = float(pos["entry_price"])
@@ -668,6 +711,14 @@ def process_4h_bar(
                     trail_txt = f"7D High ({fmt_price(dc_now)})"
 
                 pos["be_armed"] = True
+                pos["partial_taken"] = partial_taken
+                if partial_taken:
+                    partial_line = fmt_row("Partial", f"Closed {partial_pct*100:.0f}% @ {fmt_price(tp1_px)} <i>(Maker)</i>")
+                    runner_line = fmt_row("Runner", f"{(1.0-partial_pct)*100:.0f}% trailing {trail_txt}")
+                else:
+                    partial_line = fmt_row("Partial", f"Skipped <i>(${partial_notional:.2f} &lt; ${min_order_usd:.0f} min)</i>")
+                    runner_line = fmt_row("Runner", f"100% trailing {trail_txt}")
+
                 alerts.append(
                     (
                         "\n".join(
@@ -675,9 +726,9 @@ def process_4h_bar(
                                 f"<b>V4 TP1 HIT (+{be_r:.1f}R)</b>  |  <b>{html.escape(sym)}</b>  <code>{side}</code>",
                                 f"<i>{fmt_myt(ts)}</i>",
                                 "",
-                                fmt_row("Partial", f"Closed {partial_pct*100:.0f}% @ {fmt_price(tp1_px)} <i>(Maker)</i>"),
+                                partial_line,
                                 fmt_row("New Stop", f"<b>{fmt_price(float(pos['current_sl']))}</b>  <i>(Move SL to breakeven)</i>"),
-                                fmt_row("Runner", f"{(1.0-partial_pct)*100:.0f}% trailing {trail_txt}"),
+                                runner_line,
                             ]
                         ),
                         None,
@@ -709,10 +760,18 @@ def process_4h_bar(
                     final_exit_px = fill_px
                     if side == "LONG":
                         l_tag = int(round(long_partial_pct * 100))
-                        exit_reason = f"TP1_{l_tag}_THEN_DC10_TRAIL" if pos["be_armed"] else "DONCHIAN_10D_TRAIL"
+                        exit_reason = (
+                            f"TP1_{l_tag}_THEN_DC10_TRAIL"
+                            if (pos["be_armed"] and pos.get("partial_taken", True))
+                            else "DONCHIAN_10D_TRAIL"
+                        )
                     else:
                         s_tag = int(round(short_partial_pct * 100))
-                        exit_reason = f"TP1_{s_tag}_THEN_DC7_TRAIL" if pos["be_armed"] else "DONCHIAN_7D_TRAIL"
+                        exit_reason = (
+                            f"TP1_{s_tag}_THEN_DC7_TRAIL"
+                            if (pos["be_armed"] and pos.get("partial_taken", True))
+                            else "DONCHIAN_7D_TRAIL"
+                        )
 
         if exited_all:
             gross = float(pos["realized_gross"])
@@ -849,7 +908,7 @@ def process_4h_bar(
             ) if fill_price > 0 else 0.0
             cash = float(state["cash_usd"])
 
-            if stop_dist_pct > 0.005 and cash > 5.0:
+            if stop_dist_pct > 0.005 and cash >= (min_order_usd / max_leverage):
                 risk_pct = long_risk_pct if side == "LONG" else short_risk_pct
                 risk_usd = eq * risk_pct
                 target_notional = risk_usd / stop_dist_pct
@@ -857,7 +916,7 @@ def process_4h_bar(
                 max_affordable = cash / ((1.0 / max_leverage) + entry_fee_rate)
                 notional = min(target_notional, max_notional_eq, max_affordable)
 
-                if notional >= 5.0:
+                if notional >= min_order_usd:
                     margin_locked = notional / max_leverage
                     fee = notional * entry_fee_rate
                     state["cash_usd"] = cash - margin_locked - fee
@@ -979,6 +1038,7 @@ def process_4h_bar(
                             "liq_price": liq_px,
                             "tp1_price": tp1_price,
                             "be_armed": False,
+                            "partial_taken": False,
                             "realized_gross": 0.0,
                             "total_fees": fee,
                             "total_funding": 0.0,
@@ -999,6 +1059,12 @@ def process_4h_bar(
                             trail_lbl = "7D High"
                             sl_sign = "+"
 
+                        tp1_val_est = (qty * partial_pct) * tp1_price
+                        if tp1_val_est < min_order_usd:
+                            tp1_fill_line = fmt_row("TP1 (BE)", f"{fmt_price(tp1_price)}  <i>(+{be_r:.1f}R -> SL to BE; &lt;${min_order_usd:.0f} min)</i>")
+                        else:
+                            tp1_fill_line = fmt_row(f"TP1 ({partial_pct*100:.0f}%)", f"{fmt_price(tp1_price)}  <i>(+{be_r:.1f}R Maker)</i>")
+
                         alerts.append(
                             (
                                 "\n".join(
@@ -1009,7 +1075,7 @@ def process_4h_bar(
                                         fmt_row("Entry", f"<b>{fmt_price(fill_price)}</b>"),
                                         fmt_row("Size", f"${notional:.2f}  <i>(Margin ${margin_locked:.2f}  |  Risk ${actual_risk_usd:.2f})</i>"),
                                         fmt_row("Hard Stop", f"{fmt_price(stop_loss)}  <i>({sl_sign}{stop_dist_pct*100:.2f}%)</i>"),
-                                        fmt_row(f"TP1 ({partial_pct*100:.0f}%)", f"{fmt_price(tp1_price)}  <i>(+{be_r:.1f}R Maker)</i>"),
+                                        tp1_fill_line,
                                         fmt_row(trail_lbl, f"{fmt_price(dc_now)}"),
                                     ]
                                 ),
@@ -1105,22 +1171,65 @@ def process_4h_bar(
             "bars_waited": 0,
         }
 
+        eq_est = compute_equity(state, prices_at_ts)
+        risk_pct_est = long_risk_pct if side == "LONG" else short_risk_pct
+        est_notional = min(
+            (eq_est * risk_pct_est) / max(stop_dist_pct, 1e-6),
+            eq_est * max_pos_eq_pct * max_leverage,
+        )
+        est_tp1_val = (est_notional / limit_px) * partial_pct * tp1_est if limit_px > 0 else 0.0
+        if est_tp1_val < min_order_usd:
+            tp1_sig_line = fmt_row("TP1 (BE)", f"{fmt_price(tp1_est)}  <i>(+{be_r:.1f}R -> SL to BE; 25% &lt; ${min_order_usd:.0f} min)</i>")
+            trail_sig_line = fmt_row("Trail 100%", trail_txt)
+        else:
+            tp1_sig_line = fmt_row(f"TP1 ({partial_pct*100:.0f}%)", f"{fmt_price(tp1_est)}  <i>(+{be_r:.1f}R -> Move SL to BE)</i>")
+            trail_sig_line = fmt_row(f"Trail {(1.0-partial_pct)*100:.0f}%", trail_txt)
+
+        action_lines = [
+            f"<b>ACTION PLAN</b>  <i>({html.escape(fee_profile['label'].split('(')[0].strip())} Maker, {max_leverage:.1f}x Iso)</i>",
+            fmt_row(order_lbl, f"<b>{fmt_price(limit_px)}</b>  <i>({disc_txt}, valid {limit_expiry_bars*4}h)</i>"),
+        ]
+        if hl_mids and sym in hl_mids:
+            hl_mid = hl_mids[sym]
+            hl_limit = (
+                hl_mid * (1.0 - limit_discount)
+                if side == "LONG"
+                else hl_mid * (1.0 + limit_discount)
+            )
+            basis_pct = ((hl_mid - sig.entry_ref) / sig.entry_ref) * 100.0 if sig.entry_ref > 0 else 0.0
+            action_lines.append(
+                fmt_row("HL Live", f"Mid {fmt_price(hl_mid)} <i>({basis_pct:+.2f}%)</i>  |  Limit <b>{fmt_price(hl_limit)}</b>")
+            )
+        action_lines.extend(
+            [
+                fmt_row("Hard Stop", f"{fmt_price(sig.stop_loss)}  <i>({sl_txt})</i>"),
+                tp1_sig_line,
+                trail_sig_line,
+            ]
+        )
+
+        proof_lines = [
+            "<b>DATA PROOF</b>",
+            fmt_row(lvl_lbl, f"{fmt_price(sig.breakout_level)} -> {fmt_price(sig.entry_ref)}"),
+            fmt_row(vp_lbl, f"{vp_val_txt}  <i>(POC {fmt_price(sig.vp_poc)})</i>"),
+            fmt_row("7D VWAP", f"{fmt_price(sig.rolling_vwap)}  <i>({vwap_dir})</i>"),
+            fmt_row("Flow", f"{sig.vol_ratio:.2f}x Vol  |  Close {sig.close_pos*100:.0f}%  |  ATR {sig.atr_pct*100:.2f}%"),
+        ]
+        if latest_funding_8h and sym in latest_funding_8h:
+            fr8 = latest_funding_8h[sym]
+            apr_pct = fr8 * 1095.0 * 100.0
+            proof_lines.append(
+                fmt_row("Funding", f"{fr8*100:+.4f}% / 8h  <i>({apr_pct:+.1f}% APR)</i>")
+            )
+
         caption_html = "\n".join(
             [
                 f"<b>{header_title}</b>  |  <b>{html.escape(sym)}</b>  <code>4H PERP</code>",
                 f"<i>{fmt_myt(ts)}  •  Score {sig.confluence_score}/100</i>",
                 "",
-                f"<b>ACTION PLAN</b>  <i>({html.escape(fee_profile['label'].split('(')[0].strip())} Maker, {max_leverage:.1f}x Iso)</i>",
-                fmt_row(order_lbl, f"<b>{fmt_price(limit_px)}</b>  <i>({disc_txt}, valid {limit_expiry_bars*4}h)</i>"),
-                fmt_row("Hard Stop", f"{fmt_price(sig.stop_loss)}  <i>({sl_txt})</i>"),
-                fmt_row(f"TP1 ({partial_pct*100:.0f}%)", f"{fmt_price(tp1_est)}  <i>(+{be_r:.1f}R -> Move SL to BE)</i>"),
-                fmt_row(f"Trail {(1.0-partial_pct)*100:.0f}%", trail_txt),
+                *action_lines,
                 "",
-                "<b>DATA PROOF</b>",
-                fmt_row(lvl_lbl, f"{fmt_price(sig.breakout_level)} -> {fmt_price(sig.entry_ref)}"),
-                fmt_row(vp_lbl, f"{vp_val_txt}  <i>(POC {fmt_price(sig.vp_poc)})</i>"),
-                fmt_row("7D VWAP", f"{fmt_price(sig.rolling_vwap)}  <i>({vwap_dir})</i>"),
-                fmt_row("Flow", f"{sig.vol_ratio:.2f}x Vol  |  Close {sig.close_pos*100:.0f}%  |  ATR {sig.atr_pct*100:.2f}%"),
+                *proof_lines,
             ]
         )
 
@@ -1247,7 +1356,10 @@ def build_heartbeat_message(
                 else short_exit_dc_lookup.get(sym, {}).get(latest_ts)
             )
             dc_tag = "10D" if side == "LONG" else "7D"
-            stage = "BE 75%" if pos["be_armed"] else "100%"
+            if pos["be_armed"]:
+                stage = "BE 75%" if pos.get("partial_taken", True) else "BE 100%"
+            else:
+                stage = "100%"
             lines.append(
                 fmt_row(
                     sym,
@@ -1422,6 +1534,14 @@ def run_scanner(dry_run: bool = False, force_heartbeat: bool = False) -> None:
             for s in sigs:
                 signals_by_sym_time[(sym, s.close_time)] = s
 
+        hl_mids = fetch_hyperliquid_mids(active_symbols)
+        latest_funding_8h = {
+            sym: funding_by_sym[sym][-1]["funding_rate"]
+            for sym in active_symbols
+            if funding_by_sym.get(sym)
+        }
+        latest_batch_ts = to_process[-1]
+
         for ts in to_process:
             bar_alerts = process_4h_bar(
                 ts,
@@ -1439,6 +1559,8 @@ def run_scanner(dry_run: bool = False, force_heartbeat: bool = False) -> None:
                 exec_cfg,
                 strat_cfg,
                 fee_profile,
+                hl_mids=hl_mids if ts == latest_batch_ts else None,
+                latest_funding_8h=latest_funding_8h if ts == latest_batch_ts else None,
             )
             state["last_processed_4h_close_ms"] = ts
             # Persist state BEFORE Telegram delivery so a transient outage never double-books trades
