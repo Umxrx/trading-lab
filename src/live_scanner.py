@@ -23,7 +23,7 @@ try:
     )
     from src.strategy.engine import TradeSignal, generate_signals
     from src.strategy.indicators import (
-        build_btc_daily_gate,
+        build_btc_daily_regime,
         compute_donchian_high,
         compute_donchian_low,
         compute_ema,
@@ -40,14 +40,14 @@ except ImportError:
     )
     from strategy.engine import TradeSignal, generate_signals
     from strategy.indicators import (
-        build_btc_daily_gate,
+        build_btc_daily_regime,
         compute_donchian_high,
         compute_donchian_low,
         compute_ema,
     )
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
-CONFIG_PATH = ROOT_DIR / "config.json"
+CONFIG_PATH = ROOT_DIR / "config_v3a.json"
 
 TELEGRAM_MAX_LEN = 4000
 EXIT_REASON_LABELS = {
@@ -830,7 +830,7 @@ def run_scanner(dry_run: bool = False, force_heartbeat: bool = False) -> None:
         eval_start_ms = to_process[0]
         leader_series = None
         if bool(strat_cfg.get("btc_leader_filter", True)):
-            leader_series = build_btc_daily_gate(
+            leader_series = build_btc_daily_regime(
                 bars_1d_by_sym[leader_sym],
                 macro_ema_period=int(strat_cfg["macro_ema_period"]),
                 fast_ema_period=int(strat_cfg.get("macro_fast_ema_period", 50)),
@@ -844,10 +844,11 @@ def run_scanner(dry_run: bool = False, force_heartbeat: bool = False) -> None:
                 bars_1d_by_sym[sym],
                 cfg,
                 eval_start_ms,
-                leader_series=leader_series,
+                leader_regime_series=leader_series,
             )
             for s in sigs:
-                signals_by_sym_time[(sym, s.close_time)] = s
+                if s.side == "LONG":
+                    signals_by_sym_time[(sym, s.close_time)] = s
 
         for ts in to_process:
             bar_alerts = process_4h_bar(

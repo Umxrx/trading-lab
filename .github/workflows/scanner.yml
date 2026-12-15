@@ -1,4 +1,4 @@
-name: V3-A 4H Breakout Scanner & Paper Trader
+name: V3-A Spot & V4 Perp L/S 4H Scanners
 
 on:
   schedule:
@@ -38,18 +38,22 @@ jobs:
       - name: Install lightweight dependencies
         run: pip install -r requirements.txt
 
-      - name: Run V3-A Live Scanner
+      - name: Run V3-A Spot & V4 Perp L/S Live Scanners
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
+          HB_FLAG=""
           if [ "${{ github.event.inputs.force_heartbeat }}" = "true" ]; then
-            python src/live_scanner.py --force-heartbeat
-          else
-            python src/live_scanner.py
+            HB_FLAG="--force-heartbeat"
           fi
+          STATUS=0
+          python src/live_scanner.py $HB_FLAG || STATUS=1
+          python src/live_scanner_v4.py $HB_FLAG || STATUS=1
+          exit $STATUS
 
-      - name: Commit updated paper-trading state
+      - name: Commit updated paper-trading states
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -57,7 +61,7 @@ jobs:
             git add state/
           fi
           if ! git diff --cached --quiet; then
-            git commit -m "chore(state): update V3-A paper state [skip ci]"
+            git commit -m "chore(state): update V3-A and V4 paper states [skip ci]"
             git pull --rebase
             git push
           else

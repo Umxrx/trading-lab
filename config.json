@@ -73,5 +73,14 @@
     "short_max_stop_dist_pct": 0.09,
     "max_long_funding_8h": 0.0008,
     "min_short_funding_8h": -0.0005
+  },
+  "live_scanner": {
+    "strategy_tag": "V4_RUN013_LS_PERP_FROZEN",
+    "state_file": "state/paper_state_v4.json",
+    "trade_log_file": "state/paper_trades_v4.csv",
+    "fetch_4h_bars": 260,
+    "fetch_1d_bars": 260,
+    "fetch_funding_bars": 200,
+    "heartbeat_utc_hour": 0
   }
 }

@@ -1,0 +1,89 @@
+{
+  "data": {
+    "base_url": "https://data-api.binance.vision",
+    "symbols": [
+      "BTCUSDT",
+      "ETHUSDT",
+      "SOLUSDT",
+      "XRPUSDT",
+      "LINKUSDT",
+      "BNBUSDT",
+      "ADAUSDT",
+      "AVAXUSDT",
+      "LTCUSDT"
+    ],
+    "original_basket": ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "LINKUSDT"],
+    "unseen_basket": ["BNBUSDT", "ADAUSDT", "AVAXUSDT", "LTCUSDT"],
+    "exec_interval": "4h",
+    "macro_interval": "1d",
+    "lookback_days": 1095,
+    "oos_days": 365,
+    "exec_warmup_days": 45,
+    "macro_warmup_days": 230
+  },
+  "execution_sim": {
+    "initial_capital_usd": 100.0,
+    "enable_longs": true,
+    "enable_shorts": false,
+    "risk_per_trade_pct": 0.015,
+    "max_open_positions": 3,
+    "max_position_equity_pct": 0.33,
+    "primary_fee_profile": "hata_my_tier1",
+    "primary_entry_mode": "maker_limit",
+    "maker_limit_discount_pct": 0.0025,
+    "maker_limit_expiry_bars": 2,
+    "post_sl_cooldown_hours": 24,
+    "breakeven_trigger_r": 2.0,
+    "partial_tp_pct": 0.25,
+    "exit_donchian_bars": 60,
+    "exchange_fee_profiles": {
+      "luno_my_tier1": {
+        "label": "Luno Malaysia (Tier 1: 0.35% / 0.60%)",
+        "maker_fee_pct": 0.0035,
+        "taker_fee_pct": 0.0060,
+        "slippage_pct": 0.0010
+      },
+      "hata_my_tier1": {
+        "label": "Hata Malaysia (Tier 1: 0.00% / 0.40%)",
+        "maker_fee_pct": 0.0000,
+        "taker_fee_pct": 0.0040,
+        "slippage_pct": 0.0010
+      },
+      "binance_spot_vip0": {
+        "label": "Binance Spot (VIP 0: 0.10% / 0.10%)",
+        "maker_fee_pct": 0.0010,
+        "taker_fee_pct": 0.0010,
+        "slippage_pct": 0.0010
+      }
+    }
+  },
+  "strategy": {
+    "btc_leader_filter": true,
+    "leader_symbol": "BTCUSDT",
+    "macro_ema_period": 200,
+    "macro_fast_ema_period": 50,
+    "entry_donchian_bars": 120,
+    "vp_lookback_bars": 180,
+    "vp_bins": 50,
+    "rolling_vwap_bars": 42,
+    "vol_ma_period": 20,
+    "breakout_vol_multiplier": 1.2,
+    "max_breakout_extension_pct": 0.04,
+    "min_breakout_close_pos": 0.0,
+    "min_confluence_score": 70,
+    "atr_stop_multiplier": 2.5,
+    "min_stop_dist_pct": 0.025,
+    "max_stop_dist_pct": 0.10,
+    "long_atr_stop_multiplier": 2.5,
+    "long_min_stop_dist_pct": 0.025,
+    "long_max_stop_dist_pct": 0.10
+  },
+  "live_scanner": {
+    "strategy_tag": "V3A_RUN010_MAKER_FROZEN",
+    "state_file": "state/paper_state.json",
+    "trade_log_file": "state/paper_trades.csv",
+    "fetch_4h_bars": 260,
+    "fetch_1d_bars": 260,
+    "heartbeat_utc_hour": 0
+  }
+}
