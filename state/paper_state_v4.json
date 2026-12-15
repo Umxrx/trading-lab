@@ -1,0 +1,26 @@
+{
+  "schema_version": 2,
+  "strategy_tag": "V4_RUN013_LS_PERP_FROZEN",
+  "initialized_utc": "2026-12-15 08:52 UTC",
+  "last_processed_4h_close_ms": 1797321599999,
+  "last_heartbeat_date_utc": "2026-12-15",
+  "initial_capital_usd": 100.0,
+  "cash_usd": 100.0,
+  "open_positions": {},
+  "pending_orders": {},
+  "sl_cooldown_until": {},
+  "stats": {
+    "total_trades": 0,
+    "long_trades": 0,
+    "short_trades": 0,
+    "wins": 0,
+    "losses": 0,
+    "liquidations": 0,
+    "realized_gross_pnl_usd": 0.0,
+    "total_fees_usd": 0.0,
+    "realized_funding_pnl_usd": 0.0,
+    "realized_net_pnl_usd": 0.0,
+    "peak_equity_usd": 100.0,
+    "max_drawdown_pct": 0.0
+  }
+}
