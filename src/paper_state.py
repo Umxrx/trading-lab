@@ -65,15 +65,29 @@ def load_state(
 ) -> dict[str, Any]:
     if not state_path.exists():
         return default_state(initial_capital, strategy_tag)
-    with open(state_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+    try:
+        raw = state_path.read_text(encoding="utf-8").strip()
+        if not raw:
+            raise ValueError("State file is empty.")
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("State JSON root is not an object.")
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise RuntimeError(
+            f"Corrupted state file at {state_path}: {exc}. "
+            "Refusing to overwrite so open positions are not silently lost."
+        ) from exc
+
     base = default_state(initial_capital, strategy_tag)
     for k, v in base.items():
         if k not in data:
             data[k] = v
-    for k, v in base["stats"].items():
-        if k not in data["stats"]:
-            data["stats"][k] = v
+    if not isinstance(data.get("stats"), dict):
+        data["stats"] = base["stats"]
+    else:
+        for k, v in base["stats"].items():
+            if k not in data["stats"]:
+                data["stats"][k] = v
     return data
 
 
@@ -83,6 +97,18 @@ def save_state(state_path: Path, state: dict[str, Any]) -> None:
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=2)
     tmp_path.replace(state_path)
+
+
+def prune_expired_cooldowns(state: dict[str, Any], current_ts_ms: int) -> None:
+    cd = state.get("sl_cooldown_until", {})
+    if not isinstance(cd, dict):
+        state["sl_cooldown_until"] = {}
+        return
+    state["sl_cooldown_until"] = {
+        sym: int(until_ms)
+        for sym, until_ms in cd.items()
+        if int(until_ms) > current_ts_ms
+    }
 
 
 def append_trade_log(csv_path: Path, trade_row: dict[str, Any]) -> None:

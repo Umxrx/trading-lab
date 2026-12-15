@@ -1,6 +1,9 @@
 import argparse
+import html
 import json
+import math
 import os
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,6 +16,7 @@ try:
         compute_equity,
         load_state,
         ms_to_iso,
+        prune_expired_cooldowns,
         record_closed_trade,
         save_state,
         update_drawdown_stats,
@@ -29,6 +33,7 @@ except ImportError:
         compute_equity,
         load_state,
         ms_to_iso,
+        prune_expired_cooldowns,
         record_closed_trade,
         save_state,
         update_drawdown_stats,
@@ -43,6 +48,15 @@ except ImportError:
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT_DIR / "config.json"
+
+TELEGRAM_MAX_LEN = 4000
+EXIT_REASON_LABELS = {
+    "STOP_LOSS": "Hard Stop-Loss",
+    "SAME_BAR_STOP_LOSS": "Same-Bar Stop-Loss",
+    "TP1_25_THEN_BE_STOP": "TP1 + Breakeven Stop",
+    "TP1_25_THEN_DC10_TRAIL": "TP1 + 10D Trail Exit",
+    "DONCHIAN_10D_TRAIL": "10D Trail Exit",
+}
 
 
 def load_dotenv_if_present(env_path: Path) -> None:
@@ -61,30 +75,111 @@ def load_dotenv_if_present(env_path: Path) -> None:
                 os.environ[key] = val
 
 
-def send_telegram(text: str, dry_run: bool = False) -> None:
+def redact_secrets(text: str) -> str:
+    """Removes any Telegram bot token from exception messages or logs."""
+    cleaned = re.sub(r"bot\d+:[A-Za-z0-9_-]+", "bot[REDACTED]", str(text))
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    if token:
+        cleaned = cleaned.replace(token, "[REDACTED]")
+    return cleaned
+
+
+def strip_html_tags(text: str) -> str:
+    return html.unescape(re.sub(r"<[^>]+>", "", text))
+
+
+def _truncate_message(text: str, max_len: int = TELEGRAM_MAX_LEN) -> str:
+    if len(text) <= max_len:
+        return text
+    plain = strip_html_tags(text)
+    suffix = "\n... [truncated]"
+    return plain[: max_len - len(suffix)] + suffix
+
+
+def send_telegram(text: str, dry_run: bool = False, parse_mode: str = "HTML") -> None:
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
 
+    safe_text = _truncate_message(text)
+    if safe_text != text:
+        parse_mode = ""
+
     if dry_run or not token or not chat_id:
         mode = "DRY-RUN" if dry_run else "NO-TG-CREDS"
-        print(f"\n--- [{mode} TELEGRAM MESSAGE] ---\n{text}\n---------------------------------")
+        preview = strip_html_tags(safe_text)
+        print(f"\n--- [{mode} TELEGRAM MESSAGE] ---\n{preview}\n---------------------------------")
         return
 
     url = f"https://api.telegram.org/bot{token}/sendMessage"
-    payload = {
-        "chat_id": chat_id,
-        "text": text,
-        "disable_web_page_preview": True,
-    }
-    for attempt in range(3):
+    active_mode = parse_mode
+
+    for attempt in range(4):
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": safe_text if active_mode else strip_html_tags(safe_text),
+            "disable_web_page_preview": True,
+        }
+        if active_mode:
+            payload["parse_mode"] = active_mode
+
         try:
             resp = requests.post(url, json=payload, timeout=15)
-            resp.raise_for_status()
-            return
         except requests.RequestException as exc:
-            if attempt == 2:
-                raise RuntimeError(f"Telegram delivery failed after 3 attempts: {exc}") from exc
+            if attempt == 3:
+                raise RuntimeError(
+                    f"Telegram network failure after 4 attempts: {redact_secrets(str(exc))}"
+                ) from None
             time.sleep(1.5 * (attempt + 1))
+            continue
+
+        if resp.ok:
+            return
+
+        # Respect Telegram HTTP 429 rate-limit backoff
+        if resp.status_code == 429:
+            retry_after = 3.0
+            try:
+                body = resp.json()
+                retry_after = float(body.get("parameters", {}).get("retry_after", 3.0))
+            except ValueError:
+                pass
+            time.sleep(min(max(retry_after, 1.0), 30.0))
+            continue
+
+        # Fall back once to plain text if Telegram rejects HTML entities
+        if resp.status_code == 400 and active_mode and "parse entities" in resp.text.lower():
+            active_mode = ""
+            continue
+
+        # Retry transient 5xx; fail fast on non-retryable 4xx without exposing token URL
+        if resp.status_code >= 500 and attempt < 3:
+            time.sleep(1.5 * (attempt + 1))
+            continue
+
+        raise RuntimeError(f"Telegram HTTP {resp.status_code}: {redact_secrets(resp.text)}")
+
+    raise RuntimeError("Telegram delivery failed after 4 attempts.")
+
+
+def _validate_candle(row: list) -> dict | None:
+    try:
+        o, h, l, c, v = float(row[1]), float(row[2]), float(row[3]), float(row[4]), float(row[5])
+        ot, ct = int(row[0]), int(row[6])
+    except (IndexError, TypeError, ValueError):
+        return None
+    if not all(math.isfinite(x) for x in (o, h, l, c, v)):
+        return None
+    if o <= 0 or h <= 0 or l <= 0 or c <= 0 or v < 0 or h < l:
+        return None
+    return {
+        "open_time": ot,
+        "open": o,
+        "high": h,
+        "low": l,
+        "close": c,
+        "volume": v,
+        "close_time": ct,
+    }
 
 
 def fetch_recent_closed_klines(
@@ -96,11 +191,12 @@ def fetch_recent_closed_klines(
 ) -> list[dict]:
     """
     Fetches the latest `limit` strictly CLOSED candles from Binance public market data.
-    Drops any still-forming candle whose close_time > now_ms - 1000.
+    Validates OHLCV integrity and respects HTTP 429/418 Retry-After headers.
     """
     endpoint = f"{base_url.rstrip('/')}/api/v3/klines"
     fetch_limit = min(limit + 5, 1000)
     resp = None
+
     for attempt in range(4):
         try:
             resp = requests.get(
@@ -108,47 +204,65 @@ def fetch_recent_closed_klines(
                 params={"symbol": symbol, "interval": interval, "limit": fetch_limit},
                 timeout=20,
             )
-            if resp.status_code == 429:
-                time.sleep(2.0 * (attempt + 1))
+            if resp.status_code in (429, 418):
+                retry_hdr = resp.headers.get("Retry-After")
+                wait_s = float(retry_hdr) if (retry_hdr and retry_hdr.isdigit()) else 2.5 * (attempt + 1)
+                time.sleep(min(wait_s, 30.0))
                 continue
-            resp.raise_for_status()
+            if resp.status_code >= 500 and attempt < 3:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            if not resp.ok:
+                raise RuntimeError(f"Binance HTTP {resp.status_code} ({symbol} {interval}): {resp.text[:200]}")
             break
-        except requests.RequestException:
+        except requests.RequestException as exc:
             if attempt == 3:
-                raise
+                raise RuntimeError(f"Binance fetch failed ({symbol} {interval}): {exc}") from None
             time.sleep(1.5 * (attempt + 1))
 
-    raw = resp.json() if resp is not None else []
-    closed: list[dict] = []
-    cutoff_ms = now_ms - 1000  # 1s safety buffer against boundary clock skew
+    if resp is None or not resp.ok:
+        raise RuntimeError(f"Binance fetch failed ({symbol} {interval}) after retries.")
+
+    raw = resp.json()
+    if not isinstance(raw, list):
+        raise RuntimeError(f"Unexpected Binance payload for {symbol} {interval}.")
+
+    cutoff_ms = now_ms - 1000
+    deduped: dict[int, dict] = {}
     for row in raw:
-        close_time = int(row[6])
-        if close_time <= cutoff_ms:
-            closed.append(
-                {
-                    "open_time": int(row[0]),
-                    "open": float(row[1]),
-                    "high": float(row[2]),
-                    "low": float(row[3]),
-                    "close": float(row[4]),
-                    "volume": float(row[5]),
-                    "close_time": close_time,
-                }
-            )
-    return closed[-limit:]
+        candle = _validate_candle(row)
+        if candle is not None and candle["close_time"] <= cutoff_ms:
+            deduped[candle["open_time"]] = candle
+
+    ordered = [deduped[k] for k in sorted(deduped.keys())]
+    return ordered[-limit:]
 
 
-def fmt_price(px: float) -> str:
+def fmt_price(px: float | None) -> str:
+    if px is None or not math.isfinite(px):
+        return "N/A"
     if px >= 1000:
         return f"${px:,.2f}"
     if px >= 10:
         return f"${px:,.3f}"
+    if px >= 1:
+        return f"${px:,.4f}"
     return f"${px:,.5f}"
+
+
+def fmt_usd_signed(val: float) -> str:
+    sign = "+" if val >= 0 else "-"
+    return f"{sign}${abs(val):,.2f}"
 
 
 def fmt_myt(ms: int) -> str:
     dt = datetime.fromtimestamp((ms / 1000.0) + 8 * 3600, tz=timezone.utc)
-    return dt.strftime("%Y-%m-%d %H:%M MYT")
+    return dt.strftime("%d %b %Y, %H:%M MYT")
+
+
+def fmt_row(label: str, value: str, width: int = 9) -> str:
+    padded = label.ljust(width)
+    return f"<code>{html.escape(padded)}</code>  {value}"
 
 
 def process_4h_bar(
@@ -164,7 +278,7 @@ def process_4h_bar(
 ) -> list[str]:
     """
     Processes a single strictly closed 4H bar using frozen Run 010 Maker rules.
-    Returns Telegram alert messages generated on this bar.
+    Returns clean, scannable HTML Telegram alert strings generated on this bar.
     """
     alerts: list[str] = []
 
@@ -182,6 +296,7 @@ def process_4h_bar(
     taker_fee = float(fee_profile["taker_fee_pct"])
     slippage = float(fee_profile["slippage_pct"])
 
+    prune_expired_cooldowns(state, ts)
     open_positions = state["open_positions"]
     pending_orders = state["pending_orders"]
     sl_cooldown_until = state["sl_cooldown_until"]
@@ -189,12 +304,12 @@ def process_4h_bar(
     prices_at_ts = {
         sym: bar_lookup[sym][ts]["close"]
         for sym in symbols
-        if ts in bar_lookup[sym]
+        if sym in bar_lookup and ts in bar_lookup[sym]
     }
 
     # 1. Manage existing open positions (Conservative: Hard/BE Stop BEFORE TP1 & Donchian Trail)
     for sym in list(open_positions.keys()):
-        b = bar_lookup[sym].get(ts)
+        b = bar_lookup.get(sym, {}).get(ts)
         if b is None:
             continue
         pos = open_positions[sym]
@@ -215,7 +330,6 @@ def process_4h_bar(
             final_exit_px = fill_px
             exit_reason = "TP1_25_THEN_BE_STOP" if pos["be_armed"] else "STOP_LOSS"
         else:
-            # Take 25% maker partial profit at +2.0R -> arm breakeven stop on remaining 75%
             if not pos["be_armed"] and b["high"] >= float(pos["tp1_price"]):
                 if partial_tp_pct > 0.0:
                     qty_part = float(pos["initial_qty"]) * partial_tp_pct
@@ -230,17 +344,21 @@ def process_4h_bar(
                 be_px = float(pos["entry_price"]) * (1.0 + entry_fee_ref + taker_fee + slippage)
                 pos["current_sl"] = max(float(pos["current_sl"]), be_px)
                 pos["be_armed"] = True
-                dc_now = exit_dc_lookup[sym].get(ts)
-                dc_txt = fmt_price(dc_now) if dc_now is not None else "N/A"
+                dc_now = exit_dc_lookup.get(sym, {}).get(ts)
                 alerts.append(
-                    f"[TP1 +{be_trigger_r:.1f}R HIT] {sym} ({fmt_myt(ts)})\n"
-                    f"Action: Sold {partial_tp_pct*100:.0f}% @ {fmt_price(float(pos['tp1_price']))} (Maker)\n"
-                    f"New Stop (Remaining {(1.0-partial_tp_pct)*100:.0f}%): MOVE STOP TO BREAKEVEN {fmt_price(float(pos['current_sl']))}\n"
-                    f"Current 10D Trail Low: {dc_txt}"
+                    "\n".join(
+                        [
+                            f"<b>TP1 HIT (+{be_trigger_r:.1f}R)</b>  |  <b>{html.escape(sym)}</b>  <code>ACTION</code>",
+                            f"<i>{fmt_myt(ts)}</i>",
+                            "",
+                            fmt_row("Partial", f"Sold {partial_tp_pct*100:.0f}% @ {fmt_price(float(pos['tp1_price']))} <i>(Maker)</i>"),
+                            fmt_row("New Stop", f"<b>{fmt_price(float(pos['current_sl']))}</b>  <i>(Move SL to breakeven)</i>"),
+                            fmt_row("Runner", f"{(1.0-partial_tp_pct)*100:.0f}% trailing 10D Low ({fmt_price(dc_now)})"),
+                        ]
+                    )
                 )
 
-            # Structural trend trail: exit remaining 75% on closed 4H bar below 10D Donchian Low
-            dc_low = exit_dc_lookup[sym].get(ts)
+            dc_low = exit_dc_lookup.get(sym, {}).get(ts)
             if float(pos["remaining_qty"]) > 0 and dc_low is not None and b["close"] < dc_low:
                 fill_px = b["close"] * (1.0 - slippage)
                 rem_qty = float(pos["remaining_qty"])
@@ -287,11 +405,20 @@ def process_4h_bar(
             del open_positions[sym]
             record_closed_trade(state, trade_log_path, trade_row, prices_at_ts)
             eq_now = compute_equity(state, prices_at_ts)
+            tot_trd = int(state["stats"]["total_trades"])
+            wr = (int(state["stats"]["wins"]) / tot_trd * 100.0) if tot_trd > 0 else 0.0
+            reason_nice = EXIT_REASON_LABELS.get(exit_reason, exit_reason)
             alerts.append(
-                f"[PAPER EXIT: {exit_reason}] {sym} ({fmt_myt(ts)})\n"
-                f"Entry: {fmt_price(float(pos['entry_price']))} -> Exit: {fmt_price(final_exit_px)}\n"
-                f"Net PnL: ${net_pnl:+.2f} ({r_mult:+.2f}R) | Fees: ${float(pos['total_fees']):.2f}\n"
-                f"Paper Equity: ${eq_now:.2f} (Closed Trades: {state['stats']['total_trades']})"
+                "\n".join(
+                    [
+                        f"<b>POSITION CLOSED</b>  |  <b>{html.escape(sym)}</b>  <code>{r_mult:+.2f}R</code>",
+                        f"<i>{fmt_myt(ts)}  •  {html.escape(reason_nice)}</i>",
+                        "",
+                        fmt_row("Result", f"<b>{fmt_usd_signed(net_pnl)}</b>  <i>(Fees ${float(pos['total_fees']):.2f})</i>"),
+                        fmt_row("Price", f"{fmt_price(float(pos['entry_price']))} -> {fmt_price(final_exit_px)}"),
+                        fmt_row("Equity", f"${eq_now:.2f}  <i>({tot_trd} closed  |  {wr:.1f}% WR)</i>"),
+                    ]
+                )
             )
 
     # 2. Check pending Maker Limit orders in descending confluence_score priority
@@ -304,7 +431,7 @@ def process_4h_bar(
         ),
     )
     for sym in ordered_pending:
-        b = bar_lookup[sym].get(ts)
+        b = bar_lookup.get(sym, {}).get(ts)
         if b is None:
             continue
         if ts < int(sl_cooldown_until.get(sym, 0)):
@@ -317,6 +444,22 @@ def process_4h_bar(
         pend = pending_orders[sym]
         pend["bars_waited"] = int(pend["bars_waited"]) + 1
         entry_fee_rate = maker_fee if use_maker else taker_fee
+        stop_loss = float(pend["stop_loss"])
+
+        # Gap-down guard: cancel limit order if bar opens already at or below hard stop
+        if b["open"] <= stop_loss:
+            alerts.append(
+                "\n".join(
+                    [
+                        f"<b>LIMIT CANCELED</b>  |  <b>{html.escape(sym)}</b>",
+                        f"<i>{fmt_myt(ts)}</i>",
+                        "",
+                        fmt_row("Reason", f"Opened below hard stop ({fmt_price(b['open'])} &lt;= {fmt_price(stop_loss)})"),
+                    ]
+                )
+            )
+            del pending_orders[sym]
+            continue
 
         filled = False
         fill_price = 0.0
@@ -331,7 +474,6 @@ def process_4h_bar(
 
         if filled and sym not in open_positions:
             eq = compute_equity(state, prices_at_ts)
-            stop_loss = float(pend["stop_loss"])
             stop_dist_pct = (fill_price - stop_loss) / fill_price if fill_price > 0 else 0.0
             cash = float(state["cash_usd"])
             if stop_dist_pct > 0.005 and cash > 5.0:
@@ -384,9 +526,16 @@ def process_4h_bar(
                         record_closed_trade(state, trade_log_path, trade_row, prices_at_ts)
                         eq_now = compute_equity(state, prices_at_ts)
                         alerts.append(
-                            f"[PAPER EXIT: SAME_BAR_STOP_LOSS] {sym} ({fmt_myt(ts)})\n"
-                            f"Filled @ {fmt_price(fill_price)} -> Stopped @ {fmt_price(sl_px)}\n"
-                            f"Net PnL: ${net:+.2f} ({r_mult:+.2f}R) | Equity: ${eq_now:.2f}"
+                            "\n".join(
+                                [
+                                    f"<b>POSITION CLOSED</b>  |  <b>{html.escape(sym)}</b>  <code>{r_mult:+.2f}R</code>",
+                                    f"<i>{fmt_myt(ts)}  •  Same-Bar Stop-Loss</i>",
+                                    "",
+                                    fmt_row("Result", f"<b>{fmt_usd_signed(net)}</b>  <i>(Fees ${tot_fees:.2f})</i>"),
+                                    fmt_row("Price", f"{fmt_price(fill_price)} -> {fmt_price(sl_px)}"),
+                                    fmt_row("Equity", f"${eq_now:.2f}"),
+                                ]
+                            )
                         )
                     else:
                         open_positions[sym] = {
@@ -412,24 +561,36 @@ def process_4h_bar(
                             "vp_vah": float(pend["vp_vah"]),
                             "rolling_vwap": float(pend["rolling_vwap"]),
                         }
-                        dc_now = exit_dc_lookup[sym].get(ts)
-                        dc_txt = fmt_price(dc_now) if dc_now is not None else "N/A"
+                        dc_now = exit_dc_lookup.get(sym, {}).get(ts)
                         alerts.append(
-                            f"[PAPER FILL] {sym} ({fmt_myt(ts)})\n"
-                            f"Filled @ {fmt_price(fill_price)} | Size: ${notional:.2f} (Risk: ${actual_risk_usd:.2f})\n"
-                            f"Hard Stop: {fmt_price(stop_loss)} (-{stop_dist_pct*100:.2f}%)\n"
-                            f"TP1 (25% Maker @ +{be_trigger_r:.1f}R): {fmt_price(tp1_price)}\n"
-                            f"10D Trail Low: {dc_txt} | Open Slots: {len(open_positions)}/{max_open_positions}"
+                            "\n".join(
+                                [
+                                    f"<b>ORDER FILLED</b>  |  <b>{html.escape(sym)}</b>  <code>PAPER</code>",
+                                    f"<i>{fmt_myt(ts)}  •  Slot {len(open_positions)}/{max_open_positions}</i>",
+                                    "",
+                                    fmt_row("Entry", f"<b>{fmt_price(fill_price)}</b>"),
+                                    fmt_row("Size", f"${notional:.2f}  <i>(Risk ${actual_risk_usd:.2f})</i>"),
+                                    fmt_row("Hard Stop", f"{fmt_price(stop_loss)}  <i>(-{stop_dist_pct*100:.2f}%)</i>"),
+                                    fmt_row("TP1 (25%)", f"{fmt_price(tp1_price)}  <i>(+{be_trigger_r:.1f}R Maker)</i>"),
+                                    fmt_row("10D Low", f"{fmt_price(dc_now)}"),
+                                ]
+                            )
                         )
             del pending_orders[sym]
         elif int(pend["bars_waited"]) >= limit_expiry_bars:
             alerts.append(
-                f"[LIMIT EXPIRED] {sym} ({fmt_myt(ts)})\n"
-                f"Unfilled after {limit_expiry_bars} x 4H bars (Limit: {fmt_price(float(pend['limit_price']))}). Order canceled."
+                "\n".join(
+                    [
+                        f"<b>LIMIT EXPIRED</b>  |  <b>{html.escape(sym)}</b>",
+                        f"<i>{fmt_myt(ts)}</i>",
+                        "",
+                        fmt_row("Limit Px", f"{fmt_price(float(pend['limit_price']))}  <i>(Unfilled after {limit_expiry_bars*4}h — canceled)</i>"),
+                    ]
+                )
             )
             del pending_orders[sym]
 
-    # 3. Queue new V3-A Breakout signals on this closed 4H bar
+    # 3. Queue new V3-A Breakout signals (respecting open + pending slot capacity)
     new_signals: list[tuple[str, TradeSignal]] = []
     for sym in symbols:
         sig = signals_by_sym_time.get((sym, ts))
@@ -443,13 +604,14 @@ def process_4h_bar(
 
     new_signals.sort(key=lambda item: (-item[1].confluence_score, -item[1].vol_ratio, item[0]))
     for sym, sig in new_signals:
-        if len(open_positions) >= max_open_positions:
+        if len(open_positions) + len(pending_orders) >= max_open_positions:
             break
         limit_px = sig.entry_ref * (1.0 - limit_discount)
-        stop_dist_pct = (limit_px - sig.stop_loss) / limit_px if limit_px > 0 else 0.0
+        if limit_px <= sig.stop_loss:
+            continue
+        stop_dist_pct = (limit_px - sig.stop_loss) / limit_px
         tp1_est = limit_px + be_trigger_r * (limit_px - sig.stop_loss)
-        dc_now = exit_dc_lookup[sym].get(ts)
-        dc_txt = fmt_price(dc_now) if dc_now is not None else "N/A"
+        dc_now = exit_dc_lookup.get(sym, {}).get(ts)
 
         pending_orders[sym] = {
             "playbook": sig.playbook,
@@ -467,18 +629,24 @@ def process_4h_bar(
         }
 
         alerts.append(
-            f"[V3-A BREAKOUT | SCORE {sig.confluence_score}/100] {sym} (4H)\n"
-            f"Time: {fmt_myt(ts)}\n"
-            f"Real Data Proof:\n"
-            f"- 20D High Broken: {fmt_price(sig.breakout_level)} -> Close {fmt_price(sig.entry_ref)}\n"
-            f"- 30D Volume Profile: Cleared VAH {fmt_price(sig.vp_vah)} (POC {fmt_price(sig.vp_poc)})\n"
-            f"- 7D Rolling VWAP: Rising @ {fmt_price(sig.rolling_vwap)}\n"
-            f"- Volume & Bar: {sig.vol_ratio:.2f}x MA20 | Close Pos: {sig.close_pos*100:.0f}% | 4H ATR: {sig.atr_pct*100:.2f}%\n"
-            f"Execution Plan (Hata MY Spot — Maker Limit):\n"
-            f"- Limit Buy (-{limit_discount*100:.2f}%): {fmt_price(limit_px)} (valid {limit_expiry_bars} bars / {limit_expiry_bars*4}h)\n"
-            f"- Hard Stop (2.5x ATR): {fmt_price(sig.stop_loss)} (-{stop_dist_pct*100:.2f}%)\n"
-            f"- TP1 (25% Maker @ +{be_trigger_r:.1f}R): {fmt_price(tp1_est)} -> Move Stop to BE\n"
-            f"- Runner Trail (75%): 4H close < 10D Low ({dc_txt})"
+            "\n".join(
+                [
+                    f"<b>BREAKOUT SIGNAL</b>  |  <b>{html.escape(sym)}</b>  <code>4H</code>",
+                    f"<i>{fmt_myt(ts)}  •  Score {sig.confluence_score}/100</i>",
+                    "",
+                    "<b>ACTION PLAN</b>  <i>(Hata MY Maker)</i>",
+                    fmt_row("Limit Buy", f"<b>{fmt_price(limit_px)}</b>  <i>(-{limit_discount*100:.2f}%, valid {limit_expiry_bars*4}h)</i>"),
+                    fmt_row("Hard Stop", f"{fmt_price(sig.stop_loss)}  <i>(-{stop_dist_pct*100:.2f}%, 2.5x ATR)</i>"),
+                    fmt_row("TP1 (25%)", f"{fmt_price(tp1_est)}  <i>(+{be_trigger_r:.1f}R -> Move SL to BE)</i>"),
+                    fmt_row("Trail 75%", f"4H close &lt; 10D Low ({fmt_price(dc_now)})"),
+                    "",
+                    "<b>DATA PROOF</b>",
+                    fmt_row("20D High", f"{fmt_price(sig.breakout_level)} -> {fmt_price(sig.entry_ref)}"),
+                    fmt_row("30D VAH", f"{fmt_price(sig.vp_vah)}  <i>(POC {fmt_price(sig.vp_poc)})</i>"),
+                    fmt_row("7D VWAP", f"{fmt_price(sig.rolling_vwap)}  <i>(Rising)</i>"),
+                    fmt_row("Flow", f"{sig.vol_ratio:.2f}x Vol  |  Close {sig.close_pos*100:.0f}%  |  ATR {sig.atr_pct*100:.2f}%"),
+                ]
+            )
         )
 
     update_drawdown_stats(state, prices_at_ts)
@@ -492,66 +660,83 @@ def build_heartbeat_message(
     exit_dc_lookup: dict[str, dict[int, float | None]],
     state: dict[str, Any],
     cfg: dict[str, Any],
+    fetch_warnings: list[str] | None = None,
 ) -> str:
     strat = cfg["strategy"]
     exec_cfg = cfg["execution_sim"]
-    symbols = cfg["data"]["symbols"]
+    symbols = [s for s in cfg["data"]["symbols"] if s in bars_4h_by_sym and bars_4h_by_sym[s]]
     entry_dc_bars = int(strat.get("entry_donchian_bars", 120))
     max_pos = int(exec_cfg.get("max_open_positions", 3))
 
     btc_closes = [b["close"] for b in btc_1d_bars]
-    btc_ema50 = compute_ema(btc_closes, int(strat.get("macro_fast_ema_period", 50)))[-1]
-    btc_ema200 = compute_ema(btc_closes, int(strat["macro_ema_period"]))[-1]
+    btc_ema50_list = compute_ema(btc_closes, int(strat.get("macro_fast_ema_period", 50)))
+    btc_ema200_list = compute_ema(btc_closes, int(strat["macro_ema_period"]))
+    btc_ema50 = btc_ema50_list[-1] if btc_ema50_list else None
+    btc_ema200 = btc_ema200_list[-1] if btc_ema200_list else None
     btc_close = btc_closes[-1]
+
     risk_on = bool(
         btc_ema50 is not None
         and btc_ema200 is not None
         and btc_close > btc_ema50
         and btc_close > btc_ema200
     )
-    regime_tag = "RISK-ON (SCANNING)" if risk_on else "RISK-OFF (100% CASH)"
-    d50 = ((btc_close - btc_ema50) / btc_ema50 * 100.0) if btc_ema50 else 0.0
-    d200 = ((btc_close - btc_ema200) / btc_ema200 * 100.0) if btc_ema200 else 0.0
+    regime_badge = "RISK-ON" if risk_on else "RISK-OFF"
+    status_note = (
+        f"Scanning {len(symbols)} coins for 20D breakouts above 30D VAH."
+        if risk_on
+        else "100% cash until BTC daily closes above both EMAs."
+    )
+    d50 = f"({((btc_close - btc_ema50) / btc_ema50 * 100.0):+.2f}%)" if (btc_ema50 and btc_ema50 > 0) else ""
+    d200 = f"({((btc_close - btc_ema200) / btc_ema200 * 100.0):+.2f}%)" if (btc_ema200 and btc_ema200 > 0) else ""
 
-    latest_prices = {sym: bars_4h_by_sym[sym][-1]["close"] for sym in symbols if bars_4h_by_sym[sym]}
+    latest_prices = {sym: bars_4h_by_sym[sym][-1]["close"] for sym in symbols}
     eq = compute_equity(state, latest_prices)
     init_cap = float(state["initial_capital_usd"])
     tot_ret = ((eq - init_cap) / init_cap) * 100.0 if init_cap > 0 else 0.0
     st = state["stats"]
     tot_trd = int(st["total_trades"])
+    trd_word = "trade" if tot_trd == 1 else "trades"
     wr = (int(st["wins"]) / tot_trd * 100.0) if tot_trd > 0 else 0.0
 
     lines = [
-        f"[DAILY HEARTBEAT | V3-A FROZEN] {fmt_myt(latest_ts)}",
-        f"BTC Macro Gate: {regime_tag}",
-        f"- BTC Daily Close: {fmt_price(btc_close)}",
-        f"- Daily 50 EMA: {fmt_price(btc_ema50)} ({d50:+.2f}%)",
-        f"- Daily 200 EMA: {fmt_price(btc_ema200)} ({d200:+.2f}%)",
+        f"<b>V3-A DAILY BRIEF</b>  |  <code>{regime_badge}</code>",
+        f"<i>{fmt_myt(latest_ts)}</i>",
         "",
-        "Paper Portfolio (Hata MY Maker):",
-        f"- Equity: ${eq:.2f} ({tot_ret:+.2f}%) | Cash: ${float(state['cash_usd']):.2f}",
-        f"- Closed: {tot_trd} trades ({wr:.1f}% WR) | Max DD: {float(st['max_drawdown_pct']):.2f}%",
-        f"- Open: {len(state['open_positions'])}/{max_pos} | Pending Limits: {len(state['pending_orders'])}",
+        "<b>BTC MACRO GATE</b>",
+        fmt_row("Close", f"<b>{fmt_price(btc_close)}</b>", 8),
+        fmt_row("50 EMA", f"{fmt_price(btc_ema50)}  <i>{d50}</i>", 8),
+        fmt_row("200 EMA", f"{fmt_price(btc_ema200)}  <i>{d200}</i>", 8),
+        f"<i>{status_note}</i>",
+        "",
+        "<b>PAPER PORTFOLIO</b>  <i>(Hata MY Maker)</i>",
+        fmt_row("Equity", f"<b>${eq:.2f}</b>  <i>({tot_ret:+.2f}%)</i>", 8),
+        fmt_row("Cash", f"${float(state['cash_usd']):.2f}  |  Open {len(state['open_positions'])}/{max_pos}  |  Pending {len(state['pending_orders'])}", 8),
+        fmt_row("Record", f"{tot_trd} {trd_word}  |  {wr:.1f}% WR  |  {float(st['max_drawdown_pct']):.2f}% Max DD", 8),
     ]
 
     if state["open_positions"]:
         lines.append("")
-        lines.append("Open Paper Positions:")
+        lines.append("<b>OPEN POSITIONS</b>")
         for sym, pos in state["open_positions"].items():
             px = latest_prices.get(sym, float(pos["entry_price"]))
-            unr_pct = ((px - float(pos["entry_price"])) / float(pos["entry_price"])) * 100.0
-            dc_low = exit_dc_lookup[sym].get(latest_ts)
-            dc_txt = fmt_price(dc_low) if dc_low is not None else "N/A"
-            stage = "BE ARMED (75%)" if pos["be_armed"] else "INITIAL (100%)"
+            entry = float(pos["entry_price"])
+            unr_pct = ((px - entry) / entry * 100.0) if entry > 0 else 0.0
+            dc_low = exit_dc_lookup.get(sym, {}).get(latest_ts)
+            stage = "BE 75%" if pos["be_armed"] else "100%"
             lines.append(
-                f"- {sym}: {fmt_price(px)} ({unr_pct:+.2f}%) | {stage} | "
-                f"SL {fmt_price(float(pos['current_sl']))} | 10D Low {dc_txt}"
+                fmt_row(
+                    sym,
+                    f"{fmt_price(px)} ({unr_pct:+.2f}%)  |  {stage}  |  SL {fmt_price(float(pos['current_sl']))}  |  10D {fmt_price(dc_low)}",
+                    8,
+                )
             )
 
     proximity: list[tuple[float, str, float, float]] = []
     for sym in symbols:
         b4 = bars_4h_by_sym[sym]
-        dc_h = compute_donchian_high(b4, entry_dc_bars)[-1]
+        dc_list = compute_donchian_high(b4, entry_dc_bars)
+        dc_h = dc_list[-1] if dc_list else None
         if dc_h and dc_h > 0:
             px = b4[-1]["close"]
             dist_pct = ((px - dc_h) / dc_h) * 100.0
@@ -559,9 +744,17 @@ def build_heartbeat_message(
     proximity.sort(reverse=True)
     if proximity:
         lines.append("")
-        lines.append("Closest to 20D Breakout High:")
+        lines.append("<b>BREAKOUT RADAR (20D HIGH)</b>")
         for dist_pct, sym, px, dc_h in proximity[:3]:
-            lines.append(f"- {sym}: {dist_pct:+.2f}% ({fmt_price(px)} vs {fmt_price(dc_h)})")
+            lines.append(
+                fmt_row(sym, f"{dist_pct:+.2f}%  <i>({fmt_price(px)} vs {fmt_price(dc_h)})</i>", 8)
+            )
+
+    if fetch_warnings:
+        lines.append("")
+        lines.append("<b>DATA WARNINGS</b>")
+        for w in fetch_warnings[:5]:
+            lines.append(f"• {html.escape(w)}")
 
     return "\n".join(lines)
 
@@ -593,6 +786,7 @@ def run_scanner(dry_run: bool = False, force_heartbeat: bool = False) -> None:
 
     primary_key = exec_cfg.get("primary_fee_profile", "hata_my_tier1")
     fee_profile = exec_cfg["exchange_fee_profiles"][primary_key]
+    leader_sym = strat_cfg.get("leader_symbol", "BTCUSDT")
 
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
 
@@ -600,33 +794,38 @@ def run_scanner(dry_run: bool = False, force_heartbeat: bool = False) -> None:
     bars_1d_by_sym: dict[str, list[dict]] = {}
     bar_lookup: dict[str, dict[int, dict]] = {}
     exit_dc_lookup: dict[str, dict[int, float | None]] = {}
+    fetch_warnings: list[str] = []
 
     for sym in symbols:
-        b4 = fetch_recent_closed_klines(base_url, sym, exec_interval, fetch_4h, now_ms)
-        b1 = fetch_recent_closed_klines(base_url, sym, macro_interval, fetch_1d, now_ms)
-        if len(b4) < 200 or len(b1) < 210:
-            raise RuntimeError(f"Insufficient closed candles fetched for {sym}: 4h={len(b4)}, 1d={len(b1)}")
-        bars_4h_by_sym[sym] = b4
-        bars_1d_by_sym[sym] = b1
-        bar_lookup[sym] = {b["close_time"]: b for b in b4}
-        dc_lows = compute_donchian_low(b4, exit_dc_bars)
-        exit_dc_lookup[sym] = {b4[idx]["close_time"]: dc_lows[idx] for idx in range(len(b4))}
+        try:
+            b4 = fetch_recent_closed_klines(base_url, sym, exec_interval, fetch_4h, now_ms)
+            b1 = fetch_recent_closed_klines(base_url, sym, macro_interval, fetch_1d, now_ms)
+            if len(b4) < 200 or len(b1) < 210:
+                raise RuntimeError(f"Insufficient closed candles: 4h={len(b4)}, 1d={len(b1)}")
+            bars_4h_by_sym[sym] = b4
+            bars_1d_by_sym[sym] = b1
+            bar_lookup[sym] = {b["close_time"]: b for b in b4}
+            dc_lows = compute_donchian_low(b4, exit_dc_bars)
+            exit_dc_lookup[sym] = {b4[idx]["close_time"]: dc_lows[idx] for idx in range(len(b4))}
+        except Exception as exc:
+            if sym == leader_sym:
+                raise RuntimeError(f"Leader symbol {leader_sym} data unavailable: {exc}") from None
+            fetch_warnings.append(f"{sym}: skipped ({str(exc)[:80]})")
         time.sleep(0.08)
 
-    leader_sym = strat_cfg.get("leader_symbol", "BTCUSDT")
+    active_symbols = [s for s in symbols if s in bars_4h_by_sym]
     latest_4h_ts = bars_4h_by_sym[leader_sym][-1]["close_time"]
 
     state = load_state(state_path, initial_cap, strategy_tag)
     last_proc = int(state.get("last_processed_4h_close_ms", 0))
 
-    # Idempotent + up to 24h catch-up if GitHub Actions cron is ever delayed
     btc_timestamps = [b["close_time"] for b in bars_4h_by_sym[leader_sym]]
     if last_proc == 0:
         to_process = [latest_4h_ts]
     else:
         to_process = [t for t in btc_timestamps if t > last_proc][-6:]
 
-    all_alerts: list[str] = []
+    sent_count = 0
     if to_process:
         eval_start_ms = to_process[0]
         leader_series = None
@@ -638,7 +837,7 @@ def run_scanner(dry_run: bool = False, force_heartbeat: bool = False) -> None:
             )
 
         signals_by_sym_time: dict[tuple[str, int], TradeSignal] = {}
-        for sym in symbols:
+        for sym in active_symbols:
             sigs = generate_signals(
                 sym,
                 bars_4h_by_sym[sym],
@@ -653,7 +852,7 @@ def run_scanner(dry_run: bool = False, force_heartbeat: bool = False) -> None:
         for ts in to_process:
             bar_alerts = process_4h_bar(
                 ts,
-                symbols,
+                active_symbols,
                 bar_lookup,
                 exit_dc_lookup,
                 signals_by_sym_time,
@@ -662,8 +861,15 @@ def run_scanner(dry_run: bool = False, force_heartbeat: bool = False) -> None:
                 exec_cfg,
                 fee_profile,
             )
-            all_alerts.extend(bar_alerts)
             state["last_processed_4h_close_ms"] = ts
+            # Persist state BEFORE Telegram delivery so a transient outage never double-books trades
+            if not dry_run:
+                save_state(state_path, state)
+            for msg in bar_alerts:
+                send_telegram(msg, dry_run=dry_run)
+                sent_count += 1
+                if not dry_run:
+                    time.sleep(0.4)
     else:
         print(f"No new closed 4H bar since {ms_to_iso(last_proc)}. Skipping trade step.")
 
@@ -681,19 +887,18 @@ def run_scanner(dry_run: bool = False, force_heartbeat: bool = False) -> None:
             exit_dc_lookup,
             state,
             cfg,
+            fetch_warnings=fetch_warnings,
         )
-        all_alerts.append(hb)
+        send_telegram(hb, dry_run=dry_run)
+        sent_count += 1
         if not dry_run:
             state["last_heartbeat_date_utc"] = today_utc
-
-    for msg in all_alerts:
-        send_telegram(msg, dry_run=dry_run)
+            save_state(state_path, state)
 
     if not dry_run:
-        save_state(state_path, state)
-        print(f"Scanner complete. State saved -> {state_path} | Alerts sent: {len(all_alerts)}")
+        print(f"Scanner complete. State saved -> {state_path} | Alerts sent: {sent_count}")
     else:
-        print(f"Dry-run complete (state NOT written). Alerts previewed: {len(all_alerts)}")
+        print(f"Dry-run complete (state NOT written). Alerts previewed: {sent_count}")
 
 
 def main() -> None:
@@ -713,12 +918,22 @@ def main() -> None:
     try:
         run_scanner(dry_run=args.dry_run, force_heartbeat=args.force_heartbeat)
     except Exception as exc:
+        safe_err = redact_secrets(str(exc))
         if not args.dry_run:
             try:
-                send_telegram(f"[SCANNER ERROR] V3-A Live Scanner failed: {exc}", dry_run=False)
+                now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+                err_msg = "\n".join(
+                    [
+                        "<b>SCANNER ERROR</b>",
+                        f"<i>{fmt_myt(now_ms)}</i>",
+                        "",
+                        f"<code>{html.escape(safe_err[:800])}</code>",
+                    ]
+                )
+                send_telegram(err_msg, dry_run=False)
             except Exception:
                 pass
-        raise
+        raise RuntimeError(safe_err) from None
 
 
 if __name__ == "__main__":
