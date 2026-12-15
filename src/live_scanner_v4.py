@@ -239,45 +239,111 @@ def fetch_recent_closed_klines(
     return ordered[-limit:]
 
 
-def fetch_recent_funding_rates(
+def _fetch_hyperliquid_funding_8h(symbol: str, now_ms: int) -> list[dict]:
+    """
+    Fetches hourly Hyperliquid perp funding via public /info API (no US geo-block)
+    and sums completed 8H windows (00:00, 08:00, 16:00 UTC) so crowding thresholds
+    and 8H bar settlements match the backtester 1-to-1.
+    """
+    base = symbol[:-4] if symbol.endswith("USDT") else symbol
+    hour_ms = 3_600_000
+    bucket_ms = 8 * hour_ms
+    start_ms = now_ms - 15 * 86_400_000  # ~360 hourly rows (< 500 API cap)
+
+    resp = requests.post(
+        "https://api.hyperliquid.xyz/info",
+        json={"type": "fundingHistory", "coin": base, "startTime": start_ms},
+        timeout=15,
+    )
+    if not resp.ok:
+        raise RuntimeError(f"Hyperliquid HTTP {resp.status_code}")
+
+    raw = resp.json()
+    if not isinstance(raw, list) or not raw:
+        raise RuntimeError("Hyperliquid returned empty funding list")
+
+    cutoff_ms = now_ms - 1000
+    hourly: dict[int, float] = {}
+    for row in raw:
+        try:
+            ft = int(row["time"])
+            fr = float(row["fundingRate"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not math.isfinite(fr):
+            continue
+        t_hr = int(round(ft / hour_ms) * hour_ms)
+        if t_hr <= cutoff_ms:
+            hourly[t_hr] = fr
+
+    buckets: dict[int, list[float]] = {}
+    for t_hr, fr in sorted(hourly.items()):
+        b_ts = ((t_hr - 1) // bucket_ms + 1) * bucket_ms
+        if b_ts <= cutoff_ms:
+            buckets.setdefault(b_ts, []).append(fr)
+
+    rows = [
+        {"funding_time": b_ts, "funding_rate": sum(rates)}
+        for b_ts, rates in sorted(buckets.items())
+        if len(rates) >= 6
+    ]
+    if not rows:
+        raise RuntimeError("Hyperliquid yielded 0 completed 8H buckets")
+    return rows
+
+
+def _fetch_okx_funding_8h(symbol: str, limit: int, now_ms: int) -> list[dict]:
+    """Fetches native 8H USDT-SWAP funding history from OKX public API."""
+    base = symbol[:-4] if symbol.endswith("USDT") else symbol
+    inst_id = f"{base}-USDT-SWAP"
+    resp = requests.get(
+        "https://www.okx.com/api/v5/public/funding-rate-history",
+        params={"instId": inst_id, "limit": min(limit, 100)},
+        timeout=15,
+    )
+    if not resp.ok:
+        raise RuntimeError(f"OKX HTTP {resp.status_code}")
+
+    body = resp.json()
+    if not isinstance(body, dict) or body.get("code") != "0":
+        raise RuntimeError(f"OKX API error: {str(body)[:120]}")
+
+    cutoff_ms = now_ms - 1000
+    deduped: dict[int, dict] = {}
+    for row in body.get("data", []):
+        try:
+            ft = int(row["fundingTime"])
+            fr_raw = row.get("realizedRate") or row.get("fundingRate")
+            fr = float(fr_raw)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if math.isfinite(fr) and ft <= cutoff_ms:
+            deduped[ft] = {"funding_time": ft, "funding_rate": fr}
+
+    if not deduped:
+        raise RuntimeError("OKX returned 0 settled funding rows")
+    return [deduped[k] for k in sorted(deduped.keys())]
+
+
+def _fetch_binance_funding_8h(
     futures_base_url: str,
     symbol: str,
     limit: int,
     now_ms: int,
 ) -> list[dict]:
+    """Fetches native 8H funding from Binance USD-M Futures (fails fast on HTTP 451/403)."""
     endpoint = f"{futures_base_url.rstrip('/')}/fapi/v1/fundingRate"
-    fetch_limit = min(limit, 1000)
-    resp = None
-
-    for attempt in range(4):
-        try:
-            resp = requests.get(
-                endpoint,
-                params={"symbol": symbol, "limit": fetch_limit},
-                timeout=20,
-            )
-            if resp.status_code in (429, 418):
-                retry_hdr = resp.headers.get("Retry-After")
-                wait_s = float(retry_hdr) if (retry_hdr and retry_hdr.isdigit()) else 2.5 * (attempt + 1)
-                time.sleep(min(wait_s, 30.0))
-                continue
-            if resp.status_code >= 500 and attempt < 3:
-                time.sleep(1.5 * (attempt + 1))
-                continue
-            if not resp.ok:
-                raise RuntimeError(f"Funding HTTP {resp.status_code} ({symbol}): {resp.text[:200]}")
-            break
-        except requests.RequestException as exc:
-            if attempt == 3:
-                raise RuntimeError(f"Funding fetch failed ({symbol}): {exc}") from None
-            time.sleep(1.5 * (attempt + 1))
-
-    if resp is None or not resp.ok:
-        raise RuntimeError(f"Funding fetch failed ({symbol}) after retries.")
+    resp = requests.get(
+        endpoint,
+        params={"symbol": symbol, "limit": min(limit, 1000)},
+        timeout=15,
+    )
+    if not resp.ok:
+        raise RuntimeError(f"Binance HTTP {resp.status_code}")
 
     raw = resp.json()
-    if not isinstance(raw, list):
-        raise RuntimeError(f"Unexpected funding payload for {symbol}.")
+    if not isinstance(raw, list) or not raw:
+        raise RuntimeError("Binance returned empty funding list")
 
     cutoff_ms = now_ms - 1000
     deduped: dict[int, dict] = {}
@@ -291,6 +357,37 @@ def fetch_recent_funding_rates(
             deduped[ft] = {"funding_time": ft, "funding_rate": fr}
 
     return [deduped[k] for k in sorted(deduped.keys())]
+
+
+def fetch_recent_funding_rates(
+    futures_base_url: str,
+    symbol: str,
+    limit: int,
+    now_ms: int,
+) -> list[dict]:
+    """
+    Fetches strictly settled 8H funding rates with automatic venue fallback:
+    Hyperliquid (native 1H summed to 8H) -> OKX (native 8H) -> Binance USD-M (native 8H).
+    """
+    errors: list[str] = []
+    providers = (
+        ("Hyperliquid", lambda: _fetch_hyperliquid_funding_8h(symbol, now_ms)),
+        ("OKX", lambda: _fetch_okx_funding_8h(symbol, limit, now_ms)),
+        ("Binance", lambda: _fetch_binance_funding_8h(futures_base_url, symbol, limit, now_ms)),
+    )
+    for name, fn in providers:
+        for attempt in range(2):
+            try:
+                rows = fn()
+                if rows:
+                    return rows[-limit:]
+            except Exception as exc:
+                msg = str(exc)
+                if "451" in msg or "403" in msg or attempt == 1:
+                    errors.append(f"{name}: {msg[:40]}")
+                    break
+                time.sleep(1.0)
+    raise RuntimeError(" | ".join(errors))
 
 
 def map_funding_to_bars(bars: list[dict], funding_rows: list[dict]) -> dict[int, list[float]]:
