@@ -69,5 +69,14 @@
     "max_stop_dist_pct": 0.035,
     "max_long_funding_8h": 0.0008,
     "min_short_funding_8h": -0.0005
+  },
+  "live_scanner": {
+    "strategy_tag": "V5_RUN002_30M_10USD_FROZEN",
+    "state_file": "state/paper_state_v5.json",
+    "trade_log_file": "state/paper_trades_v5.csv",
+    "fetch_30m_bars": 120,
+    "fetch_4h_bars": 260,
+    "fetch_funding_bars": 120,
+    "heartbeat_utc_hour": 0
   }
 }

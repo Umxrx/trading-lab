@@ -108,13 +108,17 @@ def render_trade_snapshot(
     stop_loss: float,
     tp1_price: float,
     breakout_level: float,
-    vp_edge_price: float,
+    vp_edge_price: float | None,
     vp_edge_label: str,
     confluence_score: int,
     signal_close_ms: int,
     strategy_label: str = "V4 PERP L/S · 1.0x ISOLATED",
     be_trigger_r: float = 2.0,
     lookback_bars: int = 64,
+    timeframe_label: str = "4H",
+    dc_label_prefix: str = "20D",
+    vwap_label: str = "7D Rolling VWAP",
+    tp_label: str = "TP1",
 ) -> bytes:
     """
     Renders a lightweight 1280x720 dark-mode trade-idea chart PNG in memory
@@ -190,7 +194,7 @@ def render_trade_snapshot(
     side_fg = (52, 211, 153, 255) if is_long else (251, 113, 133, 255)
     side_txt = "LONG BREAKOUT" if is_long else "SHORT BREAKDOWN"
 
-    title_txt = f"{symbol}  ·  4H"
+    title_txt = f"{symbol}  ·  {timeframe_label}"
     draw.text((pad_l, 20), title_txt, font=f_title, fill=TEXT_PRI)
     title_w = draw.textlength(title_txt, font=f_title)
 
@@ -212,7 +216,9 @@ def render_trade_snapshot(
     draw.text((W - pad_l - st_w, 38), strategy_label, font=f_foot, fill=TEXT_DIM)
 
     # Price scaling including candles, ratio box, and key structural levels
-    price_pts = [entry_limit, stop_loss, tp1_price, breakout_level, vp_edge_price]
+    price_pts = [entry_limit, stop_loss, tp1_price, breakout_level]
+    if vp_edge_price is not None and math.isfinite(vp_edge_price):
+        price_pts.append(vp_edge_price)
     for b in vis_bars:
         price_pts.append(b["high"])
         price_pts.append(b["low"])
@@ -247,18 +253,21 @@ def render_trade_snapshot(
     draw.line([(plot_l + 1, sep_y), (plot_r - 1, sep_y)], fill=BORDER, width=1)
     draw.text((plot_l + 10, sep_y + 4), "VOL (20 MA)", font=f_foot, fill=TEXT_DIM)
 
-    # Structural reference lines: 20D High/Low & 30D VAH/VAL
+    # Structural reference lines: Donchian Breakout + optional Volume Profile edge
     y_dc = py(breakout_level)
-    y_vp = py(vp_edge_price)
     _draw_dashed_line(draw, plot_l + 4, y_dc, plot_r - 4, y_dc, fill=DC_CLR, width=1, dash=8, gap=5)
-    _draw_dashed_line(draw, plot_l + 4, y_vp, plot_r - 4, y_vp, fill=VP_CLR, width=1, dash=3, gap=5)
 
-    dc_lbl = "20D HIGH" if is_long else "20D LOW"
-    if abs(y_dc - y_vp) < 16:
-        draw.text((plot_l + 10, min(y_dc, y_vp) - 15), f"{dc_lbl} / {vp_edge_label}", font=f_foot, fill=DC_CLR)
+    dc_lbl = f"{dc_label_prefix} HIGH" if is_long else f"{dc_label_prefix} LOW"
+    if vp_edge_price is not None and math.isfinite(vp_edge_price):
+        y_vp = py(vp_edge_price)
+        _draw_dashed_line(draw, plot_l + 4, y_vp, plot_r - 4, y_vp, fill=VP_CLR, width=1, dash=3, gap=5)
+        if abs(y_dc - y_vp) < 16:
+            draw.text((plot_l + 10, min(y_dc, y_vp) - 15), f"{dc_lbl} / {vp_edge_label}", font=f_foot, fill=DC_CLR)
+        else:
+            draw.text((plot_l + 10, y_dc - 15), dc_lbl, font=f_foot, fill=DC_CLR)
+            draw.text((plot_l + 10, y_vp - 15), vp_edge_label, font=f_foot, fill=VP_CLR)
     else:
         draw.text((plot_l + 10, y_dc - 15), dc_lbl, font=f_foot, fill=DC_CLR)
-        draw.text((plot_l + 10, y_vp - 15), vp_edge_label, font=f_foot, fill=VP_CLR)
 
     # 7D Rolling VWAP curve
     vwap_pts = [
@@ -284,7 +293,7 @@ def render_trade_snapshot(
 
     tp_pct = abs(tp1_price - entry_limit) / entry_limit * 100.0
     sl_pct = abs(stop_loss - entry_limit) / entry_limit * 100.0
-    tp_box_txt = f"TP1 +{be_trigger_r:.1f}R (+{tp_pct:.1f}%)"
+    tp_box_txt = f"{tp_label} +{be_trigger_r:.1f}R (+{tp_pct:.1f}%)"
     sl_box_txt = f"SL -1.0R (-{sl_pct:.1f}%)"
     box_cx = (box_x0 + box_x1) / 2.0
 
@@ -355,12 +364,15 @@ def render_trade_snapshot(
 
     # Clean single-line footer legend + date window
     foot_y = H - 30
-    legend_items = [
-        (DC_CLR, f"{dc_lbl} ({_fmt_px(breakout_level)})"),
-        (VP_CLR, f"{vp_edge_label} ({_fmt_px(vp_edge_price)})"),
-        (VWAP_CLR, "7D Rolling VWAP"),
-        (VOLMA_CLR, "Vol MA20"),
-    ]
+    legend_items = [(DC_CLR, f"{dc_lbl} ({_fmt_px(breakout_level)})")]
+    if vp_edge_price is not None and math.isfinite(vp_edge_price):
+        legend_items.append((VP_CLR, f"{vp_edge_label} ({_fmt_px(vp_edge_price)})"))
+    legend_items.extend(
+        [
+            (VWAP_CLR, vwap_label),
+            (VOLMA_CLR, "Vol MA20"),
+        ]
+    )
     lx = pad_l
     for clr, lbl in legend_items:
         draw.rectangle([(lx, foot_y + 4), (lx + 12, foot_y + 10)], fill=clr)

@@ -1,0 +1,82 @@
+name: V5 30m $10 Intraday Perp Scanner
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_heartbeat:
+        description: "Send V5 30m/4H brief immediately"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+      cash_adjust_usd:
+        description: "Deposit (+USD) or Withdrawal (-USD), e.g. -5 or 20 (0 = none)"
+        required: false
+        default: "0"
+        type: string
+      cash_note:
+        description: "Optional note for deposit/withdrawal"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: v5-intraday-scanner
+  cancel-in-progress: false
+
+jobs:
+  scan_v5:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install lightweight dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run V5 30m Live Scanner
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          FORCE_HB: ${{ github.event.inputs.force_heartbeat }}
+          CASH_ADJ: ${{ github.event.inputs.cash_adjust_usd }}
+          CASH_NOTE: ${{ github.event.inputs.cash_note }}
+        run: |
+          ARGS=()
+          if [ "$FORCE_HB" = "true" ]; then
+            ARGS+=(--force-heartbeat)
+          fi
+          if [ -n "$CASH_ADJ" ] && [ "$CASH_ADJ" != "0" ]; then
+            ARGS+=(--cash-adjust "$CASH_ADJ")
+            if [ -n "$CASH_NOTE" ]; then
+              ARGS+=(--cash-note "$CASH_NOTE")
+            fi
+          fi
+          python src/live_scanner_v5.py "${ARGS[@]}"
+
+      - name: Commit updated V5 paper state (only when changed)
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -d state ]; then
+            git add state/
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(state): update V5 paper state [skip ci]"
+            git pull --rebase
+            git push
+          else
+            echo "Idle 30m bar — no state commit needed."
+          fi
