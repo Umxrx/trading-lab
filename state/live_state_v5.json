@@ -1,0 +1,30 @@
+{
+  "schema_version": 3,
+  "strategy_tag": "V5_RUN002_30M_10USD_FROZEN_LIVE",
+  "initialized_utc": "2026-12-16 20:33 UTC",
+  "last_processed_30m_close_ms": 1797452999999,
+  "last_heartbeat_date_utc": "2026-12-16",
+  "initial_capital_usd": 12.8389,
+  "net_deposits_usd": 12.8389,
+  "cash_usd": 12.8389,
+  "units": 12.8389,
+  "last_nav": 1.0,
+  "cashflows": [],
+  "open_positions": {},
+  "pending_orders": {},
+  "sl_cooldown_until": {},
+  "stats": {
+    "total_trades": 0,
+    "long_trades": 0,
+    "short_trades": 0,
+    "wins": 0,
+    "losses": 0,
+    "liquidations": 0,
+    "realized_gross_pnl_usd": 0.0,
+    "total_fees_usd": 0.0,
+    "realized_funding_pnl_usd": 0.0,
+    "realized_net_pnl_usd": 0.0,
+    "peak_nav": 1.0,
+    "max_drawdown_pct": 0.0
+  }
+}
