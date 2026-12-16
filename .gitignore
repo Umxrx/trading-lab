@@ -6,3 +6,8 @@ data/raw/*
 !data/raw/.gitkeep
 results/run_*.csv
 repomix-output.*
+# Local intraday raw data & generated backtest outputs
+data/raw_intraday/
+results/*.json
+results/*.csv
+results/*.png
