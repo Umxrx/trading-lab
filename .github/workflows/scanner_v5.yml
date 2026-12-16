@@ -1,18 +1,26 @@
-name: V5 30m $10 Intraday Perp Scanner
+name: V5 30m Hyperliquid Auto-Trader
 
 on:
   workflow_dispatch:
     inputs:
-      force_heartbeat:
-        description: "Send V5 30m/4H brief immediately"
+      action:
+        description: "Control Panel Action (cron-job.org automatically runs 'scan')"
         required: false
-        default: "false"
+        default: "scan"
         type: choice
         options:
-          - "false"
-          - "true"
+          - "scan"
+          - "status_brief"
+          - "doctor"
+          - "cancel_entries"
+          - "emergency_flatten_all"
+      confirm_emergency:
+        description: "SAFETY GUARD: Type CLOSE only if running emergency_flatten_all"
+        required: false
+        default: ""
+        type: string
       cash_adjust_usd:
-        description: "Deposit (+USD) or Withdrawal (-USD), e.g. -5 or 20 (0 = none)"
+        description: "Manual Deposit (+USD) or Withdrawal (-USD), e.g. -5 or 20 (0 = none)"
         required: false
         default: "0"
         type: string
@@ -30,7 +38,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  scan_v5:
+  control_panel_v5:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -42,20 +50,24 @@ jobs:
           python-version: "3.13"
           cache: "pip"
 
-      - name: Install lightweight dependencies
+      - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run V5 30m Live Scanner
+      - name: Execute V5 Control Panel
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          FORCE_HB: ${{ github.event.inputs.force_heartbeat }}
+          HYPERLIQUID_ACCOUNT_ADDRESS: ${{ secrets.HYPERLIQUID_ACCOUNT_ADDRESS }}
+          HYPERLIQUID_API_PRIVATE_KEY: ${{ secrets.HYPERLIQUID_API_PRIVATE_KEY }}
+          HL_EXECUTION_MODE: ${{ vars.HL_EXECUTION_MODE || 'PAPER' }}
+          PANEL_ACTION: ${{ github.event.inputs.action || 'scan' }}
+          CONFIRM_EMERGENCY: ${{ github.event.inputs.confirm_emergency }}
           CASH_ADJ: ${{ github.event.inputs.cash_adjust_usd }}
           CASH_NOTE: ${{ github.event.inputs.cash_note }}
         run: |
-          ARGS=()
-          if [ "$FORCE_HB" = "true" ]; then
-            ARGS+=(--force-heartbeat)
+          ARGS=(--action "$PANEL_ACTION")
+          if [ -n "$CONFIRM_EMERGENCY" ]; then
+            ARGS+=(--confirm-emergency "$CONFIRM_EMERGENCY")
           fi
           if [ -n "$CASH_ADJ" ] && [ "$CASH_ADJ" != "0" ]; then
             ARGS+=(--cash-adjust "$CASH_ADJ")
@@ -65,7 +77,7 @@ jobs:
           fi
           python src/live_scanner_v5.py "${ARGS[@]}"
 
-      - name: Commit updated V5 paper state (only when changed)
+      - name: Commit updated V5 state (only when changed)
         if: always()
         run: |
           git config user.name "github-actions[bot]"
@@ -74,7 +86,7 @@ jobs:
             git add state/
           fi
           if ! git diff --cached --quiet; then
-            git commit -m "chore(state): update V5 paper state [skip ci]"
+            git commit -m "chore(state): update V5 state [skip ci]"
             git pull --rebase
             git push
           else
