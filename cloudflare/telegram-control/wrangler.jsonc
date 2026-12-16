@@ -1,0 +1,18 @@
+{
+  "name": "v5-telegram-control",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-17",
+  "vars": {
+    "GITHUB_REPO": "Umxrx/trading-lab",
+    "GITHUB_WORKFLOW_FILE": "scanner_v5.yml",
+    "GITHUB_REF": "main"
+  },
+  "secrets": {
+    "required": [
+      "TELEGRAM_BOT_TOKEN",
+      "TELEGRAM_CHAT_ID",
+      "TELEGRAM_WEBHOOK_SECRET",
+      "GITHUB_PAT"
+    ]
+  }
+}
