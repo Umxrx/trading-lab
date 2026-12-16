@@ -2,7 +2,7 @@
   "schema_version": 2,
   "strategy_tag": "V4_RUN013_LS_PERP_FROZEN",
   "initialized_utc": "2026-12-15 08:52 UTC",
-  "last_processed_4h_close_ms": 1797422399999,
+  "last_processed_4h_close_ms": 1797451199999,
   "last_heartbeat_date_utc": "2026-12-16",
   "initial_capital_usd": 100.0,
   "cash_usd": 100.0,
