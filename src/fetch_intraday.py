@@ -1,3 +1,4 @@
+import argparse
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,8 +24,8 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT_DIR / "config_intraday.json"
 
 
-def main() -> None:
-    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+def main(config_path: Path = CONFIG_PATH) -> None:
+    with open(config_path, "r", encoding="utf-8") as f:
         cfg = json.load(f)
 
     data_cfg = cfg["data"]
@@ -69,4 +70,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Fetch intraday 30m/4H klines and 8H funding rates.")
+    parser.add_argument("--config", type=Path, default=CONFIG_PATH, help="Path to intraday config JSON.")
+    args = parser.parse_args()
+    main(config_path=args.config)

@@ -1,3 +1,4 @@
+import argparse
 import csv
 import json
 from dataclasses import dataclass
@@ -873,9 +874,11 @@ def write_trades_csv(path: Path, closed_trades: list[dict]) -> None:
             f.write("No trades executed.\n")
 
 
-def run_backtest() -> None:
-    with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+def run_backtest(config_path: Path = CONFIG_PATH, capital_override: float | None = None) -> None:
+    with open(config_path, "r", encoding="utf-8") as f:
         cfg = json.load(f)
+    if capital_override is not None:
+        cfg["execution_sim"]["initial_capital_usd"] = float(capital_override)
 
     data_cfg = cfg["data"]
     exec_cfg = cfg["execution_sim"]
@@ -1088,6 +1091,25 @@ def run_backtest() -> None:
     )
     fresh_wk_summary = summarize_trades(fresh_wk_trades, initial_cap, week_days)
 
+    original_set = set(data_cfg.get("original_basket", symbols))
+    unseen_set = set(data_cfg.get("unseen_basket", [s for s in symbols if s not in original_set]))
+    by_basket: dict[str, dict] = {}
+    if unseen_set:
+        for b_lbl, sym_set in (
+            (f"original_{len(original_set)}", original_set),
+            (f"unseen_{len(unseen_set)}", unseen_set),
+        ):
+            sub = [t for t in primary_trades if t["symbol"] in sym_set]
+            by_basket[b_lbl] = {
+                "overall": summarize_trades(sub, initial_cap, lookback_days),
+                f"in_sample_first_{is_days}d": summarize_trades(
+                    [t for t in sub if t["entry_time_ms"] < oos_split_ms], initial_cap, is_days
+                ),
+                f"out_of_sample_last_{oos_days}d": summarize_trades(
+                    [t for t in sub if t["entry_time_ms"] >= oos_split_ms], initial_cap, oos_days
+                ),
+            }
+
     by_symbol = {
         sym: summarize_trades(
             [t for t in primary_trades if t["symbol"] == sym], initial_cap, lookback_days
@@ -1097,6 +1119,7 @@ def run_backtest() -> None:
 
     summary = {
         "architecture": "V5_30M_4H_INTRADAY_10USD_PERP",
+        "config_file": config_path.name,
         "run_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "initial_capital_usd": initial_cap,
         "exec_interval": exec_interval,
@@ -1119,6 +1142,7 @@ def run_backtest() -> None:
         ),
         "fresh_7d_from_10usd": {**fresh_wk_cnt, **fresh_wk_summary},
         "standalone_modes": standalone_modes,
+        "by_basket": by_basket,
         "exchange_ab_comparison": ab_comparison,
         "by_symbol": by_symbol,
     }
@@ -1181,9 +1205,30 @@ def run_backtest() -> None:
             f"{t['exit_reason']:<18s} | Net ${t['net_pnl_usd']:+.2f} ({t['r_multiple']:+.2f}R)"
         )
 
+    if by_basket:
+        print(f"\n================ BASKET ATTRIBUTION ({primary_key} / {primary_mode}) ================")
+        print(
+            f"{'Basket':<14} | {'Trd':>3} | {'Trd/Wk':>6} | {'WR%':>5} | {'PF':>5} | "
+            f"{'AvgR':>6} | {'Net$':>7} | {'IS$':>7} | {'OOS$':>7}"
+        )
+        print("-" * 82)
+        for b_lbl, blk in by_basket.items():
+            ov = blk["overall"]
+            is_n = blk[f"in_sample_first_{is_days}d"]["net_pnl_usd"]
+            oos_n = blk[f"out_of_sample_last_{oos_days}d"]["net_pnl_usd"]
+            print(
+                f"{b_lbl:<14} | {ov['total_trades']:>3} | {ov['trades_per_week']:>6.2f} | "
+                f"{ov['win_rate_pct']:>5.1f} | {ov['profit_factor']:>5.2f} | "
+                f"{ov['avg_r']:>+6.3f} | {ov['net_pnl_usd']:>+7.2f} | {is_n:>+7.2f} | {oos_n:>+7.2f}"
+            )
+
     print(f"\nSaved: {summary_path}")
     print(f"Saved: {trades_path}")
 
 
 if __name__ == "__main__":
-    run_backtest()
+    parser = argparse.ArgumentParser(description="Run V5 intraday 30m/4H backtest.")
+    parser.add_argument("--config", type=Path, default=CONFIG_PATH, help="Path to intraday config JSON.")
+    parser.add_argument("--capital", type=float, default=None, help="Override initial_capital_usd for clean-capital diagnostics.")
+    args = parser.parse_args()
+    run_backtest(config_path=args.config, capital_override=args.capital)
