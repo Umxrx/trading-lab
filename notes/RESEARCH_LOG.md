@@ -10,7 +10,7 @@
 | :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | **V3-A** *(Run 010)* | 4H / Daily | Hata MY Spot (`1.0x`, Maker) | 1,095d (9 coins) | 74 | 45.95% | 1.37 | +$26.78 (+26.8%) | 16.23% | Paper Scanner Live |
 | **V4** *(Run 013)* | 4H / Daily | Hyperliquid Perp (`1.0x` Iso, Maker) | 1,095d (9 coins) | 114 | 44.74% | 1.70 | +$70.25 (+70.3%) | 14.84% | Paper Scanner Live |
-| **V5** *(Run 002)* | 30m / 4H | Hyperliquid Perp (`2.0x` Iso, Maker) | 180d (5 majors) | 40 | 50.00% | 1.84 | +$3.18 (+31.8% on $10) | 11.47% | **Live Auto-Trading** (`$12.84`) |
+| **V5** *(Run 005)* | 30m / 4H | Hyperliquid Perp (`2.0x` Iso, Capped IOC) | 180d (5 majors) | 58 | 53.45% | 2.40 | +$11.01 (+85.7% on $12.84) | 17.90% | **Live Auto-Trading** (`$12.84`) |
 
 ---
 
@@ -33,6 +33,9 @@
 | **013** | V4 Candle Conviction (`0.60`) | 1,095d · 4H/1D | Hyperliquid Maker | 114 | 44.7% | 1.70 | +$70.25 | 14.84% | **FREEZE V4** (4H Perp Production) |
 | **V5-01** | V5 `$10` Intraday Baseline | 90d · 30m/4H | Hyperliquid Maker | 44 | 25.0% | 1.21 | +$1.08 | 31.51% | NO-GO — Tight stops & US-open chop |
 | **V5-02** | V5 2.5x ATR + US Block + Lock | 180d · 30m/4H | Hyperliquid Maker | 40 | 50.0% | 1.84 | +$3.18 | 11.47% | **FREEZE V5** (Live Auto-Trading) |
+| **V5-03** | V5 15-Coin Universe Expansion | 180d · 30m/4H | Hyperliquid Maker (`$100`) | 130 | 40.8% | 1.02 | +$1.98 | 34.14% | NO-GO — Mid-cap noise & `$7.69` cap |
+| **V5-04** | V5 30m VWAP Mean Reversion | 180d · 30m/4H | Hyperliquid Maker (`$100`) | 57 | 40.4% | 0.68 | -$13.62 | 22.33% | NO-GO — `>2.5σ` moves trended |
+| **V5-05** | V5 Capped Taker IOC (`0.15%` guard) | 180d · 30m/4H | Hyperliquid IOC (`$12.84`) | 58 | 53.5% | 2.40 | +$11.01 | 17.90% | **FREEZE V5** — Kills Maker adverse selection |
 
 ---
 
@@ -227,3 +230,33 @@
   * **Splits & Attribution:** IS 120d `-$0.92` / OOS 60d `+$4.10` (PF `3.60`) | `LONG_ONLY` `+$0.05` (PF `1.04`) / `SHORT_ONLY` `+$3.24` (PF `2.32`)
   * **Execution Robustness:** Profitable across all 4 slippage/order profiles (`+$2.17` to `+$3.18`).
 * **Decision & Deployment:** **FREEZE V5 (Run 002).** Deployed on GitHub Actions (`cron-job.org` `:01`/`:31`) with a trade-only Hyperliquid API wallet (`v5-auto-bot`, Unified Account `$12.84` seed, withdrawal-safe NAV tracking, and atomic `Alo` + native Hard SL execution).
+
+### V5 Run 003 — 15-Coin Zero-Tuning Universe Expansion (Lever 1) — NO-GO
+* **Date:** 2026-12-17
+* **Hypothesis:** Expanding frozen V5 Run 002 from 5 majors to 15 liquid Hyperliquid perps (+`DOGE`, `SUI`, `LINK`, `ADA`, `AVAX`, `LTC`, `NEAR`, `AAVE`, `ARB`, `UNI`) should raise frequency toward ~1 trade/day without modifying rules.
+* **Results (`$10.00` Live-Scale):** 15 trades (`0.58/wk`) | WR `6.67%` | PF `0.09` | Net **`-$2.35`** (`$7.65`) | Max DD `23.54%` | `264/392` signals blocked by `$10` min order once equity dropped below `$7.69` (`0.65 × 2.0 × eq < $10`).
+* **Clean-Capital Diagnostic (`$100.00`, 180d, Zero Min-Order Blocks):**
+  * **5 Majors Control (Maker):** 63 trades (`2.45/wk`) | WR `49.2%` | PF `1.74` | Avg R `+0.373` | Net **`+$39.34`** | Max DD `13.92%` | IS `-$8.52` / OOS `+$47.86` (Market Open: `+$79.75`, PF `2.27`, green in both IS and OOS).
+  * **15 Coins Test (Maker):** 130 trades (`5.06/wk`) | WR `40.8%` | PF `1.02` | Avg R `+0.113` | Net **`+$1.98`** (`-$1.93` at `0.10%` slip) | Max DD `34.14%` | IS `-$26.41` / OOS `+$28.39`.
+  * **Basket Split:** `original_5` made `+$24.42` (`56.4%` WR, PF `1.98`, DD `8.30%`), while `unseen_10` lost `-$22.43` (`34.1%` WR, PF `0.75`, Avg R `-0.136`, DD `27.06%`, negative in both IS and OOS).
+* **Root Causes:** Mid-cap 30m ATR noise (`0.81%` vs. `0.68%` on majors) drove `57.1%` hard stop-outs (median 3.0h hold) and cannibalized slots from the 5 majors (`7/10` added coins lost money; `NEARUSDT` `1/12`, `-$17.23`).
+* **Decision:** **NO-GO.** Keep V5 strictly on the 5 liquid majors and pivot to Lever 2 (orthogonal 30m mean-reversion engine on the 5 majors).
+
+### V5 Run 004 — 30m Statistical VWAP Mean Reversion (Lever 2) — NO-GO
+* **Date:** 2026-12-17
+* **Hypothesis:** Adding a statistical 24H Rolling VWAP fade (`>=2.0σ` stretch + turn confirmation, 1.5x ATR stop, Maker TP at VWAP, 12H time stop) on the 5 majors during `NEUTRAL` or regime-aligned pullbacks should fill quiet regimes without hurting V5 Breakout.
+* **Standalone Results (`$100.00`, Hyperliquid Maker):**
+  * `B1_MR_NEUTRAL_ONLY`: 38 trades (`1.48/wk`) | WR `39.5%` | PF `0.56` | Avg R `-0.247` | Net **`-$12.02`** | Max DD `16.0%`.
+  * `B2_MR_REGIME_ALIGNED`: 57 trades (`2.22/wk`) | WR `40.4%` | PF `0.68` | Avg R `-0.213` | Net **`-$13.62`** | Max DD `22.3%`.
+* **Combined Results (`$12.84` Live Seed, Maker):** `A_BREAKOUT_ONLY` (`+$6.44`, PF `2.09`, DD `10.0%`) dropped to `+$1.43` (PF `1.20`, DD `26.2%`) with `NEUTRAL` MR and `+$0.79` (PF `1.09`, DD `32.9%`) with `ALIGNED` MR.
+* **Root Causes:** Inverted Z-score behavior (`>2.5σ` hit hard SL `70.6%` of the time for `-$12.82`, proving extreme 30m stretches are impulse starts), `54.4%` overall SL rate, and heavy `NEUTRAL LONG` bleed (`30.4%` WR, `-$9.46`).
+* **Decision:** **NO-GO.** Retire 30m counter-trend fading and keep V5 strictly on the frozen 5-major breakout engine (`2.0-2.5` trades/wk).
+
+### V5 Run 005 — Multi-AI Proposal Audit & Capped Taker IOC Upgrade — PRODUCTION FREEZE
+* **Date:** 2026-12-17
+* **Hypothesis:** Passive `-0.10%` Maker limits on 30m breakouts suffer adverse selection (filling retracing breakouts while missing runaway impulses). Switching only the entry order type to Capped Taker IOC (`0.15%` max adverse guard) should lift IS/OOS expectancy and fix ex-top-1/2 outlier dependency.
+* **Head-to-Head Audit (180d, 5 Majors, `$100` Clean / `$12.84` Live Seed, 2,000-Trial Weekly Block Bootstrap):**
+  * **Baseline Maker (`0_BASE_MAKER`):** `$100`: 63 trd, PF `1.74`, `+$39.34` (IS `-$8.52`, ex-top-2 `-$3.07` PF `0.94`, `0.15%` slip `+$16.68`) | `$12.84`: 52 trd, PF `2.09`, `+$6.44` (DD `10.0%`, Boot `90.2%`).
+  * **Capped Taker IOC (`1_MARKET_OPEN` — SELECTED):** `$100`: 61 trd, PF `2.27`, Avg R `+0.691`, **`+$79.75`** (IS `+$11.13` / OOS `+$68.61`, ex-top-1 `+$38.76` PF `1.62`, ex-top-2 `+$17.72` PF `1.28`, `0.15%` slip `+$63.01`, Boot `91.4%`) | `$12.84`: 58 trd, `53.5%` WR, PF `2.40`, **`+$11.01`** (`+85.7%`, DD `17.9%`, ex-top-2 `+$2.81` PF `1.36`, `0.15%` slip `+$9.11`, Boot `92.7%`).
+  * **Rejected Alternatives:** `+1.0R` Close Profit-Lock (`+$67.28`, PF `2.06` — choked mid-runners); 1-Bar Acceptance (`+$39.50`, `1.56/wk`, OOS Avg R dropped `+1.459 -> +0.441`); Short-Only (`-$12.37` IS, negative ex-top-2 PF `0.91`/`0.65`).
+* **Decision & Deployment:** **PROMOTE & FREEZE V5 (Run 005).** Switched `config_intraday.json` to `market_open` with `0.15%` IOC cap (`place_ioc_entry_with_stop`), atomic native SL verification, and live fill-slippage telemetry (`bps vs Mid` and `bps vs 30m Close`) logged on every Telegram entry alert.

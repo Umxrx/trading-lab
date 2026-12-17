@@ -534,6 +534,120 @@ class HyperliquidExecutor:
             "notional": round(actual_notional, 2),
         }
 
+    def place_ioc_entry_with_stop(
+        self,
+        symbol: str,
+        side: str,
+        cap_px: float,
+        stop_loss_px: float,
+        target_notional: float,
+        max_notional: float,
+        leverage: int = 2,
+        min_order_usd: float = 10.0,
+    ) -> dict[str, Any]:
+        """
+        Atomically places a Capped Taker IOC entry (bounded at cap_px) with an attached native Hard Stop-Loss
+        using Hyperliquid grouping='normalTpsl' (Isolated margin enforced first). Never chases past cap_px.
+        """
+        if not self.can_trade or self.exchange is None:
+            raise RuntimeError("Executor is not in LIVE/TESTNET signing mode.")
+
+        coin = sym_to_coin(symbol)
+        meta = self.get_coin_meta()
+        if coin not in meta:
+            raise RuntimeError(f"{coin} not found in Hyperliquid perp metadata.")
+        sz_dec = meta[coin]["szDecimals"]
+
+        is_long = side.upper() == "LONG"
+        r_entry = hl_round_price(cap_px, sz_dec)
+        r_sl_trig = hl_round_price(stop_loss_px, sz_dec)
+        sl_bound_raw = r_sl_trig * (0.95 if is_long else 1.05)
+        r_sl_bound = hl_round_price(sl_bound_raw, sz_dec)
+
+        sz, actual_notional = compute_safe_order_size(
+            target_notional=target_notional,
+            max_notional=max_notional,
+            price=r_entry,
+            sz_decimals=sz_dec,
+            min_order_usd=min_order_usd,
+        )
+        if sz <= 0 or actual_notional < min_order_usd:
+            return {
+                "ok": False,
+                "reason": f"Order size below ${min_order_usd:.0f} minimum or exceeds cap.",
+                "sz": 0.0,
+                "notional": 0.0,
+            }
+
+        self.ensure_isolated_leverage(coin, leverage=leverage)
+
+        entry_cloid = new_cloid()
+        sl_cloid = new_cloid()
+        order_requests = [
+            {
+                "coin": coin,
+                "is_buy": is_long,
+                "sz": sz,
+                "limit_px": r_entry,
+                "order_type": {"limit": {"tif": "Ioc"}},
+                "reduce_only": False,
+                "cloid": entry_cloid,
+            },
+            {
+                "coin": coin,
+                "is_buy": not is_long,
+                "sz": sz,
+                "limit_px": r_sl_bound,
+                "order_type": {
+                    "trigger": {
+                        "triggerPx": r_sl_trig,
+                        "isMarket": True,
+                        "tpsl": "sl",
+                    }
+                },
+                "reduce_only": True,
+                "cloid": sl_cloid,
+            },
+        ]
+
+        resp = self.exchange.bulk_orders(order_requests, grouping="normalTpsl")
+        entry_kind, entry_det = _extract_order_status(resp, 0)
+        sl_kind, _ = _extract_order_status(resp, 1)
+
+        if entry_kind != "filled":
+            reason = entry_det.get("error", f"IOC unfilled ({entry_kind})")
+            return {
+                "ok": False,
+                "reason": reason,
+                "coin": coin,
+                "sz": sz,
+                "cap_px": r_entry,
+                "entry_px": r_entry,
+                "stop_px": r_sl_trig,
+                "notional": round(actual_notional, 2),
+                "raw": resp,
+            }
+
+        filled_sz = float(entry_det.get("totalSz", sz) or sz)
+        avg_px = float(entry_det.get("avgPx", r_entry) or r_entry)
+        filled_notional = filled_sz * avg_px
+
+        return {
+            "ok": True,
+            "coin": coin,
+            "side": "LONG" if is_long else "SHORT",
+            "status": "filled",
+            "oid": entry_det.get("oid"),
+            "cloid": entry_cloid.to_raw(),
+            "sl_status": sl_kind,
+            "sz": filled_sz,
+            "requested_sz": sz,
+            "cap_px": r_entry,
+            "entry_px": avg_px,
+            "stop_px": r_sl_trig,
+            "notional": round(filled_notional, 2),
+        }
+
     def replace_stop_loss_zero_gap(
         self,
         symbol: str,

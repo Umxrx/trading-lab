@@ -29,7 +29,8 @@
     "max_open_positions": 2,
     "max_position_equity_pct": 0.65,
     "primary_fee_profile": "hyperliquid_tier0_perp",
-    "primary_entry_mode": "maker_limit",
+    "primary_entry_mode": "market_open",
+    "ioc_max_slippage_pct": 0.0015,
     "maker_limit_discount_pct": 0.0010,
     "maker_limit_expiry_bars": 2,
     "post_sl_cooldown_hours": 4,
@@ -71,7 +72,7 @@
     "min_short_funding_8h": -0.0005
   },
   "live_scanner": {
-    "strategy_tag": "V5_RUN002_30M_10USD_FROZEN",
+    "strategy_tag": "V5_RUN005_30M_IOC_FROZEN",
     "state_file": "state/paper_state_v5.json",
     "trade_log_file": "state/paper_trades_v5.csv",
     "fetch_30m_bars": 120,

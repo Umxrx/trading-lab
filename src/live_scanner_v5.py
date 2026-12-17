@@ -209,6 +209,12 @@ def _calc_alo_safe_limit(side: str, entry_ref: float, hl_mid: float | None, disc
     return entry_ref * (1.0 - discount) if side == "LONG" else entry_ref * (1.0 + discount)
 
 
+def _calc_ioc_cap_price(side: str, entry_ref: float, hl_mid: float | None, max_slip: float) -> float:
+    """Computes the worst acceptable Taker IOC fill price bounded by max_slip from live Hyperliquid mid."""
+    ref = hl_mid if (hl_mid is not None and hl_mid > 0) else entry_ref
+    return ref * (1.0 + max_slip) if side == "LONG" else ref * (1.0 - max_slip)
+
+
 def _sync_live_cash_from_snap(
     state: dict[str, Any],
     snap: AccountSnapshot,
@@ -791,17 +797,32 @@ def process_30m_bar(
                 "bars_waited": 0,
             }
 
-            action_lines = [
-                f"<b>ACTION PLAN</b>  <i>(Hyperliquid Maker, {max_leverage:.1f}x Iso)</i>",
-                fmt_row(order_lbl, f"<b>{fmt_price(limit_px)}</b>  <i>({disc_txt}, valid {limit_expiry_bars*30}m)</i>"),
-            ]
-            if hl_mids and sym in hl_mids:
-                hl_mid = hl_mids[sym]
-                hl_limit = _calc_alo_safe_limit(side, sig.entry_ref, hl_mid, limit_discount)
-                basis_pct = ((hl_mid - sig.entry_ref) / sig.entry_ref) * 100.0 if sig.entry_ref > 0 else 0.0
-                action_lines.append(
-                    fmt_row("HL Live", f"Mid {fmt_price(hl_mid)} <i>({basis_pct:+.2f}%)</i>  |  Limit <b>{fmt_price(hl_limit)}</b>")
-                )
+            ioc_max_slip = float(exec_cfg.get("ioc_max_slippage_pct", 0.0015))
+            if use_maker:
+                action_lines = [
+                    f"<b>ACTION PLAN</b>  <i>(Hyperliquid Maker, {max_leverage:.1f}x Iso)</i>",
+                    fmt_row(order_lbl, f"<b>{fmt_price(limit_px)}</b>  <i>({disc_txt}, valid {limit_expiry_bars*30}m)</i>"),
+                ]
+                if hl_mids and sym in hl_mids:
+                    hl_mid = hl_mids[sym]
+                    hl_limit = _calc_alo_safe_limit(side, sig.entry_ref, hl_mid, limit_discount)
+                    basis_pct = ((hl_mid - sig.entry_ref) / sig.entry_ref) * 100.0 if sig.entry_ref > 0 else 0.0
+                    action_lines.append(
+                        fmt_row("HL Live", f"Mid {fmt_price(hl_mid)} <i>({basis_pct:+.2f}%)</i>  |  Limit <b>{fmt_price(hl_limit)}</b>")
+                    )
+            else:
+                ioc_lbl = "IOC Buy" if side == "LONG" else "IOC Sell"
+                action_lines = [
+                    f"<b>ACTION PLAN</b>  <i>(Hyperliquid IOC, {max_leverage:.1f}x Iso)</i>",
+                    fmt_row(ioc_lbl, f"<b>{fmt_price(sig.entry_ref)}</b>  <i>(Next-open sim, {ioc_max_slip*100:.2f}% cap)</i>"),
+                ]
+                if hl_mids and sym in hl_mids:
+                    hl_mid = hl_mids[sym]
+                    hl_cap = _calc_ioc_cap_price(side, sig.entry_ref, hl_mid, ioc_max_slip)
+                    basis_pct = ((hl_mid - sig.entry_ref) / sig.entry_ref) * 100.0 if sig.entry_ref > 0 else 0.0
+                    action_lines.append(
+                        fmt_row("HL Live", f"Mid {fmt_price(hl_mid)} <i>({basis_pct:+.2f}%)</i>  |  Cap <b>{fmt_price(hl_cap)}</b>")
+                    )
             action_lines.extend(
                 [
                     fmt_row("Hard Stop", f"{fmt_price(sig.stop_loss)}  <i>({sl_txt})</i>"),
@@ -901,6 +922,8 @@ def process_30m_bar_live(
     risk_pct = float(exec_cfg.get("risk_per_trade_pct", 0.02))
     max_open_positions = int(exec_cfg.get("max_open_positions", 2))
     max_pos_eq_pct = float(exec_cfg.get("max_position_equity_pct", 0.65))
+    use_maker = exec_cfg.get("primary_entry_mode", "market_open") == "maker_limit"
+    ioc_max_slip = float(exec_cfg.get("ioc_max_slippage_pct", 0.0015))
     limit_discount = float(exec_cfg.get("maker_limit_discount_pct", 0.0010))
     limit_expiry_bars = int(exec_cfg.get("maker_limit_expiry_bars", 2))
     cooldown_ms = int(float(exec_cfg.get("post_sl_cooldown_hours", 4)) * 3_600_000)
@@ -910,6 +933,8 @@ def process_30m_bar_live(
     maker_fee = float(fee_profile["maker_fee_pct"])
     taker_fee = float(fee_profile["taker_fee_pct"])
     slippage = float(fee_profile["slippage_pct"])
+    entry_fee_rate = maker_fee if use_maker else taker_fee
+    live_entry_mode = "HL_MAKER_LIMIT" if use_maker else "HL_TAKER_IOC"
 
     prune_expired_cooldowns(state, ts)
     open_positions = state["open_positions"]
@@ -970,7 +995,7 @@ def process_30m_bar_live(
             "side": side,
             "symbol": sym,
             "playbook": pos.get("playbook", "V5_LIVE"),
-            "entry_mode": "HL_MAKER_LIMIT",
+            "entry_mode": pos.get("entry_mode", live_entry_mode),
             "entry_time": ms_to_iso(int(pos["entry_time_ms"])),
             "exit_time": ms_to_iso(exit_ts_ms),
             "entry_price": round(entry_px, 6),
@@ -1222,10 +1247,11 @@ def process_30m_bar_live(
         if not pos.get("be_armed") and (bar_hit_be or mid_hit_be) and health.ok:
             entry_px = float(pos["entry_price"])
             lock_offset = profit_lock_r * float(pos["risk_per_unit"])
+            pos_entry_fee = maker_fee if "MAKER" in str(pos.get("entry_mode", live_entry_mode)) else taker_fee
             if side == "LONG":
-                lock_px = entry_px * (1.0 + maker_fee + taker_fee + slippage) + lock_offset
+                lock_px = entry_px * (1.0 + pos_entry_fee + taker_fee + slippage) + lock_offset
             else:
-                lock_px = entry_px * (1.0 - maker_fee - taker_fee - slippage) - lock_offset
+                lock_px = entry_px * (1.0 - pos_entry_fee - taker_fee - slippage) - lock_offset
 
             res = executor.replace_stop_loss_zero_gap(
                 sym,
@@ -1292,7 +1318,7 @@ def process_30m_bar_live(
                         "side": side,
                         "symbol": sym,
                         "playbook": pos["playbook"],
-                        "entry_mode": "HL_MAKER_LIMIT",
+                        "entry_mode": pos.get("entry_mode", live_entry_mode),
                         "entry_time": ms_to_iso(int(pos["entry_time_ms"])),
                         "exit_time": ms_to_iso(ts),
                         "entry_price": round(entry_px, 6),
@@ -1338,7 +1364,7 @@ def process_30m_bar_live(
 
     # 5. Execute fresh 30m signals on latest closed bar ONLY (never stale historical bars)
     if has_new_bar and health.ok:
-        min_cash_needed = min_order_usd * ((1.0 / max_leverage) + maker_fee)
+        min_cash_needed = min_order_usd * ((1.0 / max_leverage) + entry_fee_rate)
         active_coins = set(snap.positions.keys()) | {sym_to_coin(s) for s in pending_orders}
         if len(active_coins) < max_open_positions and snap.available_usd >= min_cash_needed:
             new_signals: list[tuple[str, IntradaySignal]] = []
@@ -1360,60 +1386,154 @@ def process_30m_bar_live(
 
                 side = sig.side
                 hl_mid = hl_mids.get(sym)
-                limit_px = _calc_alo_safe_limit(side, sig.entry_ref, hl_mid, limit_discount)
-                if (side == "LONG" and limit_px <= sig.stop_loss) or (
-                    side == "SHORT" and limit_px >= sig.stop_loss
+                ref_mid = hl_mid if (hl_mid is not None and hl_mid > 0) else sig.entry_ref
+
+                if use_maker:
+                    order_px = _calc_alo_safe_limit(side, sig.entry_ref, hl_mid, limit_discount)
+                    sizing_ref_px = order_px
+                else:
+                    order_px = _calc_ioc_cap_price(side, sig.entry_ref, hl_mid, ioc_max_slip)
+                    sizing_ref_px = ref_mid
+
+                if (side == "LONG" and sizing_ref_px <= sig.stop_loss) or (
+                    side == "SHORT" and sizing_ref_px >= sig.stop_loss
                 ):
                     continue
 
-                stop_dist_pct = abs(limit_px - sig.stop_loss) / limit_px
+                stop_dist_pct = abs(sizing_ref_px - sig.stop_loss) / sizing_ref_px
+                if stop_dist_pct <= 0.003:
+                    continue
+
                 risk_usd = snap.equity_usd * risk_pct
-                target_notional = max(risk_usd / max(stop_dist_pct, 1e-6), min_order_usd)
+                target_notional = max(risk_usd / stop_dist_pct, min_order_usd)
                 max_notional_eq = snap.equity_usd * max_pos_eq_pct * max_leverage
                 max_affordable = snap.available_usd * max_leverage * 0.992
                 max_notional = min(max_notional_eq, max_affordable)
                 if max_notional < min_order_usd:
                     continue
 
-                order_res = executor.place_maker_entry_with_stop(
-                    symbol=sym,
-                    side=side,
-                    limit_px=limit_px,
-                    stop_loss_px=sig.stop_loss,
-                    target_notional=target_notional,
-                    max_notional=max_notional,
-                    leverage=max_leverage,
-                    min_order_usd=min_order_usd,
-                )
+                if use_maker:
+                    order_res = executor.place_maker_entry_with_stop(
+                        symbol=sym,
+                        side=side,
+                        limit_px=order_px,
+                        stop_loss_px=sig.stop_loss,
+                        target_notional=target_notional,
+                        max_notional=max_notional,
+                        leverage=max_leverage,
+                        min_order_usd=min_order_usd,
+                    )
+                else:
+                    order_res = executor.place_ioc_entry_with_stop(
+                        symbol=sym,
+                        side=side,
+                        cap_px=order_px,
+                        stop_loss_px=sig.stop_loss,
+                        target_notional=target_notional,
+                        max_notional=max_notional,
+                        leverage=max_leverage,
+                        min_order_usd=min_order_usd,
+                    )
 
-                exec_px = float(order_res.get("entry_px", limit_px))
+                exec_px = float(order_res.get("entry_px", order_px))
                 exec_sl = float(order_res.get("stop_px", sig.stop_loss))
                 exec_notional = float(order_res.get("notional", 0.0))
-                lock_trig_est = (
-                    exec_px + be_trigger_r * abs(exec_px - exec_sl)
-                    if side == "LONG"
-                    else exec_px - be_trigger_r * abs(exec_sl - exec_px)
-                )
-                stop_dist_actual = abs(exec_px - exec_sl) / exec_px if exec_px > 0 else stop_dist_pct
+                slip_line: str | None = None
 
-                if side == "LONG":
-                    dc_now = long_exit_dc_lookup.get(sym, {}).get(ts)
-                    header_title = "V5 LONG BREAKOUT"
-                    order_lbl = "Limit Buy"
-                    sl_txt = f"-{stop_dist_actual*100:.2f}%, {atr_mult:.1f}x ATR"
-                    trail_txt = f"30m close &lt; 12H Low ({fmt_price(dc_now)})"
-                    lvl_lbl = "24H High"
-                    vwap_dir = "Rising"
-                else:
-                    dc_now = short_exit_dc_lookup.get(sym, {}).get(ts)
-                    header_title = "V5 SHORT BREAKDOWN"
-                    order_lbl = "Limit Sell"
-                    sl_txt = f"+{stop_dist_actual*100:.2f}%, {atr_mult:.1f}x ATR"
-                    trail_txt = f"30m close &gt; 12H High ({fmt_price(dc_now)})"
-                    lvl_lbl = "24H Low"
-                    vwap_dir = "Falling"
+                if order_res.get("ok") and not use_maker and order_res.get("status") == "filled":
+                    time.sleep(0.5)
+                    snap = executor.get_account_snapshot()
+                    coin = sym_to_coin(sym)
+                    real_pos = snap.positions.get(coin)
+                    if real_pos is not None:
+                        exec_px = float(real_pos["entry_px"]) or exec_px
+                        qty = float(real_pos["abs_sz"])
+                        exec_notional = float(real_pos["position_value"]) or (qty * exec_px)
+                        margin_locked = float(real_pos["margin_used"]) or (exec_notional / max_leverage)
+                        liq_px = float(real_pos["liq_px"]) or compute_liq_price(
+                            side, exec_px, float(max_leverage), 0.005
+                        )
+                    else:
+                        qty = float(order_res.get("sz", 0.0))
+                        margin_locked = exec_notional / max_leverage
+                        liq_px = compute_liq_price(side, exec_px, float(max_leverage), 0.005)
 
-                if order_res.get("ok"):
+                    # Verify native SL is attached and matches filled qty (handles any partial-fill edge case)
+                    _, existing_stops = executor.find_orders_for_coin(snap.open_orders, sym)
+                    sl_note = "SL attached"
+                    need_sl_sync = (not existing_stops) or (
+                        abs(float(order_res.get("requested_sz", qty)) - qty) > 1e-9
+                    )
+                    if need_sl_sync and qty > 0:
+                        sl_res = executor.replace_stop_loss_zero_gap(sym, side, qty, exec_sl, existing_stops)
+                        if sl_res.get("ok"):
+                            exec_sl = float(sl_res["new_stop_px"])
+                            sl_note = "SL verified"
+                            snap = executor.get_account_snapshot()
+                        else:
+                            sl_note = f"SL WARN: {sl_res.get('reason', 'check HL')[:40]}"
+
+                    risk_per_unit = abs(exec_px - exec_sl)
+                    actual_risk_usd = qty * risk_per_unit
+                    lock_trig_est = (
+                        exec_px + be_trigger_r * risk_per_unit
+                        if side == "LONG"
+                        else exec_px - be_trigger_r * risk_per_unit
+                    )
+                    dir_sign = 1.0 if side == "LONG" else -1.0
+                    slip_mid_bps = dir_sign * ((exec_px - ref_mid) / ref_mid) * 10000.0 if ref_mid > 0 else 0.0
+                    slip_cls_bps = (
+                        dir_sign * ((exec_px - sig.entry_ref) / sig.entry_ref) * 10000.0
+                        if sig.entry_ref > 0
+                        else 0.0
+                    )
+
+                    open_positions[sym] = {
+                        "side": side,
+                        "playbook": sig.playbook,
+                        "entry_mode": "HL_TAKER_IOC",
+                        "entry_time_ms": ts,
+                        "entry_price": exec_px,
+                        "initial_qty": qty,
+                        "remaining_qty": qty,
+                        "notional_usd": exec_notional,
+                        "initial_margin": margin_locked,
+                        "margin_locked": margin_locked,
+                        "risk_per_unit": risk_per_unit,
+                        "initial_risk_usd": actual_risk_usd,
+                        "initial_sl": exec_sl,
+                        "current_sl": exec_sl,
+                        "liq_price": liq_px,
+                        "be_trigger_px": lock_trig_est,
+                        "be_armed": False,
+                        "realized_gross": 0.0,
+                        "total_fees": exec_notional * taker_fee,
+                        "total_funding": 0.0,
+                        "confluence_score": sig.confluence_score,
+                        "level_price": sig.breakout_level,
+                        "vol_ratio": sig.vol_ratio,
+                        "atr_pct": round(sig.atr_pct * 100.0, 2),
+                        "rolling_vwap": sig.rolling_vwap,
+                        "signal_close_px": sig.entry_ref,
+                        "submission_mid_px": ref_mid,
+                        "slip_vs_mid_bps": round(slip_mid_bps, 2),
+                        "slip_vs_close_bps": round(slip_cls_bps, 2),
+                    }
+                    active_coins.add(coin)
+                    order_status_line = fmt_row(
+                        "HL Order",
+                        f"<b>FILLED (IOC)</b>  |  ${exec_notional:.2f} ({qty} {coin})  <i>({html.escape(sl_note)})</i>",
+                    )
+                    slip_line = fmt_row(
+                        "Slippage",
+                        f"{slip_mid_bps:+.1f} bps vs Mid  |  {slip_cls_bps:+.1f} bps vs 30m Close",
+                    )
+                elif order_res.get("ok"):
+                    lock_trig_est = (
+                        exec_px + be_trigger_r * abs(exec_px - exec_sl)
+                        if side == "LONG"
+                        else exec_px - be_trigger_r * abs(exec_sl - exec_px)
+                    )
                     status_lbl = str(order_res.get("status", "resting")).upper()
                     pending_orders[sym] = {
                         "side": side,
@@ -1438,19 +1558,55 @@ def process_30m_bar_live(
                     )
                     snap = executor.get_account_snapshot()
                 else:
+                    lock_trig_est = (
+                        exec_px + be_trigger_r * abs(exec_px - exec_sl)
+                        if side == "LONG"
+                        else exec_px - be_trigger_r * abs(exec_sl - exec_px)
+                    )
                     order_status_line = fmt_row(
                         "HL Order",
                         f"<b>SKIPPED</b>  <i>({html.escape(str(order_res.get('reason', 'rejected'))[:90])})</i>",
                     )
 
+                stop_dist_actual = abs(exec_px - exec_sl) / exec_px if exec_px > 0 else stop_dist_pct
+
+                if side == "LONG":
+                    dc_now = long_exit_dc_lookup.get(sym, {}).get(ts)
+                    header_title = "V5 LONG BREAKOUT"
+                    order_lbl = "Limit Buy" if use_maker else "Fill Buy"
+                    sl_txt = f"-{stop_dist_actual*100:.2f}%, {atr_mult:.1f}x ATR"
+                    trail_txt = f"30m close &lt; 12H Low ({fmt_price(dc_now)})"
+                    lvl_lbl = "24H High"
+                    vwap_dir = "Rising"
+                else:
+                    dc_now = short_exit_dc_lookup.get(sym, {}).get(ts)
+                    header_title = "V5 SHORT BREAKDOWN"
+                    order_lbl = "Limit Sell" if use_maker else "Fill Sell"
+                    sl_txt = f"+{stop_dist_actual*100:.2f}%, {atr_mult:.1f}x ATR"
+                    trail_txt = f"30m close &gt; 12H High ({fmt_price(dc_now)})"
+                    lvl_lbl = "24H Low"
+                    vwap_dir = "Falling"
+
+                exec_style_lbl = "Maker" if use_maker else "IOC"
+                px_note = (
+                    f"Post-Only Alo, valid {limit_expiry_bars*30}m"
+                    if use_maker
+                    else f"Cap {fmt_price(order_px)}, {ioc_max_slip*100:.2f}% guard"
+                )
                 action_lines = [
-                    f"<b>ACTION PLAN</b>  <i>(Auto {mode_tag} Maker, {max_leverage}x Iso)</i>",
+                    f"<b>ACTION PLAN</b>  <i>(Auto {mode_tag} {exec_style_lbl}, {max_leverage}x Iso)</i>",
                     order_status_line,
-                    fmt_row(order_lbl, f"<b>{fmt_price(exec_px)}</b>  <i>(Post-Only Alo, valid {limit_expiry_bars*30}m)</i>"),
-                    fmt_row("Hard Stop", f"{fmt_price(exec_sl)}  <i>({sl_txt})</i>"),
-                    fmt_row("Lock Trig", f"{fmt_price(lock_trig_est)}  <i>(+{be_trigger_r:.1f}R -> SL +{profit_lock_r:.1f}R)</i>"),
-                    fmt_row("Trail 100%", trail_txt),
+                    fmt_row(order_lbl, f"<b>{fmt_price(exec_px)}</b>  <i>({px_note})</i>"),
                 ]
+                if slip_line is not None:
+                    action_lines.append(slip_line)
+                action_lines.extend(
+                    [
+                        fmt_row("Hard Stop", f"{fmt_price(exec_sl)}  <i>({sl_txt})</i>"),
+                        fmt_row("Lock Trig", f"{fmt_price(lock_trig_est)}  <i>(+{be_trigger_r:.1f}R -> SL +{profit_lock_r:.1f}R)</i>"),
+                        fmt_row("Trail 100%", trail_txt),
+                    ]
+                )
                 proof_lines = [
                     "<b>DATA PROOF</b>",
                     fmt_row(lvl_lbl, f"{fmt_price(sig.breakout_level)} -> {fmt_price(sig.entry_ref)}"),
@@ -1492,7 +1648,7 @@ def process_30m_bar_live(
                             vp_edge_label="",
                             confluence_score=sig.confluence_score,
                             signal_close_ms=ts,
-                            strategy_label=f"V5 30M {mode_tag} · {max_leverage}x ISOLATED",
+                            strategy_label=f"V5 30M {mode_tag} {exec_style_lbl.upper()} · {max_leverage}x ISOLATED",
                             be_trigger_r=be_trigger_r,
                             timeframe_label="30M",
                             dc_label_prefix="24H",
@@ -1598,7 +1754,7 @@ def build_heartbeat_message(
         fmt_row("200 EMA", f"{fmt_price(btc_ema200)}  <i>{d200}</i>", 8),
         f"<i>{status_note}</i>",
         "",
-        f"<b>{acct_title}</b>  <i>(Hyperliquid Maker, {max_lev:.1f}x Iso)</i>",
+        f"<b>{acct_title}</b>  <i>(Hyperliquid {'Maker' if exec_cfg.get('primary_entry_mode', 'market_open') == 'maker_limit' else 'IOC'}, {max_lev:.1f}x Iso)</i>",
         fmt_row("Equity", f"<b>${eq:.2f}</b>  <i>(NAV {nav_ret_pct:+.2f}%  |  Net Dep ${net_dep:.2f})</i>", 8),
         fmt_row("Margin", f"Avail ${free_cash:.2f}  |  Locked ${margin_used:.2f}  |  Slots {slot_count}/{max_pos}", 8),
         fmt_row("Record", f"{tot_trd} ({l_trd}L/{s_trd}S)  |  {wr:.1f}% WR  |  Fund {fmt_usd_signed(fund_tot)}  |  {float(st['max_drawdown_pct']):.2f}% DD", 8),
