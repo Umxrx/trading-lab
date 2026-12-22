@@ -2,13 +2,13 @@
   "schema_version": 3,
   "strategy_tag": "V5_RUN002_30M_10USD_FROZEN_LIVE",
   "initialized_utc": "2026-12-16 20:33 UTC",
-  "last_processed_30m_close_ms": 1797922799999,
+  "last_processed_30m_close_ms": 1797924599999,
   "last_heartbeat_date_utc": "2026-12-22",
   "initial_capital_usd": 12.8389,
   "net_deposits_usd": 12.8389,
-  "cash_usd": 5.346341,
+  "cash_usd": 5.343941,
   "units": 12.8389,
-  "last_nav": 0.99050542,
+  "last_nav": 0.98657985,
   "cashflows": [],
   "open_positions": {
     "XRPUSDT": {
@@ -21,7 +21,7 @@
       "remaining_qty": 20.0,
       "notional_usd": 14.7596,
       "initial_margin": 7.373159,
-      "margin_locked": 7.373159,
+      "margin_locked": 7.347959,
       "risk_per_unit": 0.012279999999999958,
       "initial_risk_usd": 0.24559999999999915,
       "initial_sl": 0.75025,
@@ -57,6 +57,6 @@
     "realized_funding_pnl_usd": 0.0,
     "realized_net_pnl_usd": -0.1556,
     "peak_nav": 1.03035307,
-    "max_drawdown_pct": 3.87
+    "max_drawdown_pct": 4.25
   }
 }
