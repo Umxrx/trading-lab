@@ -2,29 +2,12 @@
   "schema_version": 2,
   "strategy_tag": "V4_RUN013_LS_PERP_FROZEN",
   "initialized_utc": "2026-12-15 08:52 UTC",
-  "last_processed_4h_close_ms": 1798862399999,
+  "last_processed_4h_close_ms": 1798891199999,
   "last_heartbeat_date_utc": "2027-01-02",
   "initial_capital_usd": 100.0,
   "cash_usd": 100.0,
   "open_positions": {},
-  "pending_orders": {
-    "AVAXUSDT": {
-      "side": "SHORT",
-      "playbook": "V4_SHORT_BREAKDOWN",
-      "signal_time_ms": 1798847999999,
-      "entry_ref": 5.415,
-      "limit_price": 5.4285375,
-      "stop_loss": 5.651296285092355,
-      "confluence_score": 95,
-      "level_price": 5.417,
-      "vol_ratio": 1.6132821012458856,
-      "atr_pct": 2.18,
-      "vp_val": 5.49024,
-      "vp_vah": 6.04176,
-      "rolling_vwap": 5.6332421460002795,
-      "bars_waited": 1
-    }
-  },
+  "pending_orders": {},
   "sl_cooldown_until": {},
   "stats": {
     "total_trades": 0,
